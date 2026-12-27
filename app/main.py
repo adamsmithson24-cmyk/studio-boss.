@@ -181,25 +181,36 @@ async def execute_plan(plan: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def claim_next_job():
+    """Atomically claim one approved job; return its ID and parsed plan."""
+    with connect() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        row = connection.execute(
+            "SELECT id, plan FROM jobs WHERE status='approved' AND approved=1 "
+            "ORDER BY created_at, id LIMIT 1"
+        ).fetchone()
+        if not row:
+            connection.commit()
+            return None
+        changed = connection.execute(
+            "UPDATE jobs SET status='running',updated_at=? "
+            "WHERE id=? AND status='approved' AND approved=1",
+            (now(), row["id"]),
+        ).rowcount
+        connection.commit()
+        if changed != 1:
+            return None
+        return row["id"], safe_json(row["plan"])
+
+
 def worker_loop():
     while not STOP.is_set():
         try:
-            with connect() as connection:
-                row = connection.execute(
-                    "SELECT * FROM jobs WHERE status='approved' AND approved=1 "
-                    "ORDER BY created_at LIMIT 1"
-                ).fetchone()
-                if row:
-                    connection.execute(
-                        "UPDATE jobs SET status='running',updated_at=? WHERE id=? "
-                        "AND status='approved'",
-                        (now(), row["id"]),
-                    )
-                    job_id, plan = row["id"], safe_json(row["plan"])
-                else:
-                    job_id = None
+            claimed = claim_next_job()
+            if claimed:
+                job_id, plan = claimed
 
-            if job_id:
+            if claimed:
                 try:
                     result = asyncio.run(execute_plan(plan or {}))
                     with connect() as connection:
