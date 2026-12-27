@@ -152,3 +152,46 @@ def test_approved_job_is_claimed_only_once(client):
             "SELECT status FROM jobs WHERE id='claim-test'"
         ).fetchone()[0]
     assert status == "running"
+
+def insert_running_job():
+    with sqlite3.connect(main.DB) as connection:
+        connection.execute(
+            "INSERT INTO jobs(id,prompt,status,plan,created_at,updated_at,approved) "
+            "VALUES(?,?,?,?,?,?,1)",
+            ("worker-test", "test prompt", "running",
+             json.dumps({"deliverables": []}), main.now(), main.now()),
+        )
+
+
+def test_process_claimed_job_persists_success(client, monkeypatch):
+    async def succeed(_plan):
+        return {"deliverables": [{"deliverable": "Prototype"}]}
+    monkeypatch.setattr(main, "execute_plan", succeed)
+    insert_running_job()
+
+    main.process_claimed_job("worker-test", {"deliverables": []})
+
+    with sqlite3.connect(main.DB) as connection:
+        row = connection.execute(
+            "SELECT status,result,error FROM jobs WHERE id='worker-test'"
+        ).fetchone()
+    assert row[0] == "completed"
+    assert json.loads(row[1]) == {"deliverables": [{"deliverable": "Prototype"}]}
+    assert row[2] is None
+
+
+def test_process_claimed_job_persists_sanitised_failure(client, monkeypatch):
+    async def fail(_plan):
+        raise RuntimeError("specialist provider failed")
+    monkeypatch.setattr(main, "execute_plan", fail)
+    insert_running_job()
+
+    main.process_claimed_job("worker-test", {"deliverables": []})
+
+    with sqlite3.connect(main.DB) as connection:
+        row = connection.execute(
+            "SELECT status,error FROM jobs WHERE id='worker-test'"
+        ).fetchone()
+    assert row[0] == "failed"
+    assert row[1] == "specialist provider failed"
+
