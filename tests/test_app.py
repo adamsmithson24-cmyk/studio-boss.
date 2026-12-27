@@ -195,3 +195,22 @@ def test_process_claimed_job_persists_sanitised_failure(client, monkeypatch):
     assert row[0] == "failed"
     assert row[1] == "specialist provider failed"
 
+
+def test_startup_recovery_marks_interrupted_jobs_failed(client):
+    with sqlite3.connect(main.DB) as connection:
+        connection.execute(
+            "INSERT INTO jobs(id,prompt,status,plan,created_at,updated_at,approved) "
+            "VALUES(?,?,?,?,?,?,1)",
+            ("interrupted-test", "test prompt", "running",
+             json.dumps({"deliverables": []}), main.now(), main.now()),
+        )
+
+    recovered = main.recover_interrupted_jobs()
+
+    with sqlite3.connect(main.DB) as connection:
+        row = connection.execute(
+            "SELECT status,error FROM jobs WHERE id='interrupted-test'"
+        ).fetchone()
+    assert recovered == 1
+    assert row[0] == "failed"
+    assert "Submit a new job to retry" in row[1]
