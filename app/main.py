@@ -238,7 +238,7 @@ app = FastAPI(title="Studio Boss", version="0.1.0", lifespan=lifespan)
 
 
 def safe_error(exc: Exception) -> str:
-    if isinstance(exc, httpx.InvalidHeader):
+    if type(exc).__name__ in {"InvalidHeader", "LocalProtocolError"}:
         return "Provider API key contains invalid characters. Re-enter it in the hosting dashboard."
     detail = str(exc)
     for secret in (provider.openai_key, provider.anthropic_key, API_TOKEN):
