@@ -96,6 +96,7 @@ class Provider:
                             {"role": "system", "content": system},
                             {"role": "user", "content": user},
                         ],
+                        "max_tokens": 4000,
                     },
                 )
                 response.raise_for_status()
@@ -150,8 +151,11 @@ async def make_plan(instruction: str) -> dict[str, Any]:
     raw = await provider.ask(system, instruction)
     try:
         plan = json.loads(raw)
-        if not isinstance(plan, dict) or not isinstance(plan.get("deliverables"), list):
-            raise ValueError("Plan must be an object containing a deliverables array")
+        deliverables = plan.get("deliverables") if isinstance(plan, dict) else None
+        if not isinstance(deliverables, list) or not 1 <= len(deliverables) <= 8:
+            raise ValueError("Plan must contain between 1 and 8 deliverables")
+        if any(not isinstance(item, dict) for item in deliverables):
+            raise ValueError("Every deliverable must be an object")
         return plan
     except (json.JSONDecodeError, ValueError):
         raise RuntimeError("Boss returned an invalid plan format. Please retry.") from None
