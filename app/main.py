@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import secrets
 import sqlite3
 import threading
 import uuid
@@ -69,6 +70,10 @@ class Provider:
         self.anthropic_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
 
     async def ask(self, system: str, user: str) -> str:
+        if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in self.openai_key):
+            raise RuntimeError("OpenAI API key configuration is invalid. Re-enter it in the hosting dashboard.")
+        if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in self.anthropic_key):
+            raise RuntimeError("Anthropic API key configuration is invalid. Re-enter it in the hosting dashboard.")
         if self.openai_key:
             async with httpx.AsyncClient(timeout=120) as client:
                 response = await client.post(
@@ -137,8 +142,8 @@ async def make_plan(instruction: str) -> dict[str, Any]:
         if not isinstance(plan, dict) or not isinstance(plan.get("deliverables"), list):
             raise ValueError("Plan must be an object containing a deliverables array")
         return plan
-    except (json.JSONDecodeError, ValueError) as exc:
-        raise RuntimeError(f"Boss returned invalid plan JSON: {raw[:500]}") from exc
+    except (json.JSONDecodeError, ValueError):
+        raise RuntimeError("Boss returned an invalid plan format. Please retry.") from None
 
 
 async def execute_plan(plan: dict[str, Any]) -> dict[str, Any]:
@@ -208,7 +213,7 @@ def worker_loop():
                         connection.execute(
                             "UPDATE jobs SET status='failed',error=?,updated_at=? "
                             "WHERE id=? AND status='running'",
-                            (str(exc)[:2000], now(), job_id),
+                            (safe_error(exc)[:500], now(), job_id),
                         )
             else:
                 STOP.wait(POLL_SECONDS)
@@ -232,10 +237,20 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Studio Boss", version="0.1.0", lifespan=lifespan)
 
 
+def safe_error(exc: Exception) -> str:
+    if isinstance(exc, httpx.InvalidHeader):
+        return "Provider API key contains invalid characters. Re-enter it in the hosting dashboard."
+    detail = str(exc)
+    for secret in (provider.openai_key, provider.anthropic_key, API_TOKEN):
+        if secret:
+            detail = detail.replace(secret, "[REDACTED]")
+    return detail[:500] or "An unexpected provider error occurred."
+
+
 def authorize(x_studio_token: str | None):
     if not API_TOKEN:
         raise HTTPException(503, "Studio access token is not configured.")
-    if x_studio_token != API_TOKEN:
+    if not x_studio_token or not secrets.compare_digest(x_studio_token, API_TOKEN):
         raise HTTPException(401, "Invalid studio token")
 
 
@@ -330,15 +345,7 @@ async def create_job(
     try:
         plan = await make_plan(body.instruction)
     except Exception as exc:
-        # Provider/header exceptions can include credential material. Never send
-        # raw exception text back to the browser.
-        detail = str(exc)
-        for secret in (provider.openai_key, provider.anthropic_key, API_TOKEN):
-            if secret:
-                detail = detail.replace(secret, "[REDACTED]")
-        if isinstance(exc, httpx.InvalidHeader):
-            detail = "The model provider API key contains invalid whitespace or control characters. Check and re-enter the key in Render."
-        raise HTTPException(503, detail[:500]) from None
+        raise HTTPException(503, safe_error(exc)) from None
     with connect() as connection:
         connection.execute(
             "INSERT INTO jobs(id,prompt,status,plan,created_at,updated_at) "
