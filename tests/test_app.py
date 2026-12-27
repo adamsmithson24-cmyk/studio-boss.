@@ -74,3 +74,38 @@ def test_auth_fails_closed_without_configured_token():
             assert client.get('/jobs').status_code == 503
     finally:
         main.API_TOKEN = original
+
+
+def test_provider_error_redacts_credentials():
+    main.provider.openai_key = "sk-test-secret-value"
+    main.provider.anthropic_key = ""
+    main.API_TOKEN = "studio-test-secret"
+    try:
+        message = main.safe_error(RuntimeError(
+            "request failed with sk-test-secret-value and studio-test-secret"
+        ))
+        assert "sk-test-secret-value" not in message
+        assert "studio-test-secret" not in message
+        assert "[REDACTED]" in message
+    finally:
+        main.provider.openai_key = ""
+        main.API_TOKEN = "test-token"
+
+
+def test_invalid_header_error_is_generic():
+    message = main.safe_error(main.httpx.InvalidHeader("sensitive header value"))
+    assert "sensitive header value" not in message
+    assert "invalid characters" in message
+
+
+def test_provider_rejects_embedded_whitespace(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test\nsecret")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    configured = main.Provider()
+    try:
+        import asyncio
+        asyncio.run(configured.ask("system", "user"))
+        assert False, "Expected invalid provider key to be rejected"
+    except RuntimeError as exc:
+        assert "invalid" in str(exc).lower()
+        assert "sk-test" not in str(exc)
