@@ -261,21 +261,53 @@ style="background:#1b222d;color:white;border:1px solid #394456;border-radius:8px
 onchange="localStorage.setItem('studioToken',this.value)"></label>
 <p>One brief in. A structured production plan out. Review and approve before specialist work packages are generated.</p>
 <textarea id="instruction" placeholder="Describe what you want to make, in your own words..."></textarea>
-<br><button onclick="submitJob()">Ask the Boss</button><div id="message" class="muted"></div>
+<br><button id="askBoss" type="button">Ask the Boss</button><div id="message" class="muted" role="status" aria-live="polite"></div>
 <h2>Studio jobs</h2><div id="jobs"></div><script>
-document.getElementById('token').value=localStorage.getItem('studioToken')||'';
-async function api(path,opts={}){let token=localStorage.getItem('studioToken')||'';return fetch(path,{...opts,headers:{'Content-Type':'application/json','X-Studio-Token':token,...(opts.headers||{})}})}
-async function submitJob(){let instruction=document.getElementById('instruction').value.trim();if(!instruction)return;
-let r=await api('/jobs',{method:'POST',body:JSON.stringify({instruction})});let j=await r.json();
-document.getElementById('message').textContent=r.ok?'Boss has prepared a plan for review.':'Error: '+(j.detail||r.status);
-if(r.ok)document.getElementById('instruction').value='';load();}
-async function approve(id,approved){let r=await api('/jobs/'+id+'/approval',{method:'POST',body:JSON.stringify({approved})});
-if(!r.ok){let j=await r.json();document.getElementById('message').textContent='Error: '+(j.detail||r.status);}load();}
-async function load(){let r=await api('/jobs');if(!r.ok){document.getElementById('jobs').textContent='Enter your access token to view jobs.';return}
-let data=await r.json();document.getElementById('jobs').innerHTML=data.map(j=>'<div class="job"><b>'+esc(j.status.toUpperCase())+'</b> · '+esc(j.id.slice(0,8))+'<p>'+esc(j.prompt)+'</p>'+
-(j.plan?'<pre>'+esc(JSON.stringify(j.plan,null,2))+'</pre>':'')+(j.result?'<pre>'+esc(JSON.stringify(j.result,null,2))+'</pre>':'')+
-(j.error?'<pre>'+esc(j.error)+'</pre>':'')+(j.status==='awaiting_approval'?'<button onclick="approve(\''+j.id+'\',true)">Approve work packages</button> <button onclick="approve(\''+j.id+'\',false)">Reject</button>':'')+'</div>').join('')||'<p class="muted">No jobs yet.</p>'}
-function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+const tokenInput=document.getElementById('token');
+const instructionInput=document.getElementById('instruction');
+const askButton=document.getElementById('askBoss');
+const message=document.getElementById('message');
+const jobs=document.getElementById('jobs');
+tokenInput.value=localStorage.getItem('studioToken')||'';
+tokenInput.addEventListener('input',()=>localStorage.setItem('studioToken',tokenInput.value.trim()));
+async function api(path,opts={}){
+ const token=tokenInput.value.trim();
+ if(!token) throw new Error('Paste your Studio access token into the box above first.');
+ return fetch(path,{...opts,headers:{'Content-Type':'application/json','X-Studio-Token':token,...(opts.headers||{})}});
+}
+async function submitJob(){
+ const instruction=instructionInput.value.trim();
+ if(instruction.length<3){message.textContent='Write a brief for the Boss first.';instructionInput.focus();return;}
+ askButton.disabled=true;askButton.textContent='Boss is thinking...';message.textContent='Sending your brief to the Boss...';
+ try{
+  const r=await api('/jobs',{method:'POST',body:JSON.stringify({instruction})});
+  const j=await r.json().catch(()=>({detail:'The server returned an unreadable response.'}));
+  if(!r.ok) throw new Error(j.detail||'Request failed ('+r.status+').');
+  message.textContent='Plan created. Review it below, then approve the work packages.';
+  instructionInput.value='';await load();
+ }catch(e){message.textContent='Could not reach the Boss: '+(e.message||'Unknown error');}
+ finally{askButton.disabled=false;askButton.textContent='Ask the Boss';}
+}
+async function approve(id,approved){
+ try{const r=await api('/jobs/'+id+'/approval',{method:'POST',body:JSON.stringify({approved})});
+  const j=await r.json().catch(()=>({detail:'Unreadable server response'}));
+  if(!r.ok) throw new Error(j.detail||'Request failed ('+r.status+').');
+  message.textContent=approved?'Work packages approved. The specialists are starting.':'Plan rejected.';
+  await load();
+ }catch(e){message.textContent='Approval failed: '+e.message;}
+}
+async function load(){
+ try{
+  const r=await api('/jobs');
+  if(!r.ok){jobs.textContent=r.status===401?'Token not recognised. Check the access token.':'Enter your access token to view jobs.';return;}
+  const data=await r.json();
+  jobs.innerHTML=data.map(j=>'<div class="job"><b>'+esc(j.status.toUpperCase())+'</b> · '+esc(j.id.slice(0,8))+'<p>'+esc(j.prompt)+'</p>'+
+   (j.plan?'<pre>'+esc(JSON.stringify(j.plan,null,2))+'</pre>':'')+(j.result?'<pre>'+esc(JSON.stringify(j.result,null,2))+'</pre>':'')+
+   (j.error?'<pre>'+esc(j.error)+'</pre>':'')+(j.status==='awaiting_approval'?'<button type="button" onclick="approve(\''+j.id+'\',true)">Approve work packages</button> <button type="button" onclick="approve(\''+j.id+'\',false)">Reject</button>':'')+'</div>').join('')||'<p class="muted">No jobs yet.</p>';
+ }catch(e){jobs.textContent='Dashboard connection error: '+e.message;}
+}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+askButton.addEventListener('click',submitJob);
 load();setInterval(load,5000);
 </script></body></html>""")
 
