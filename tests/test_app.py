@@ -1,4 +1,263 @@
-undefined
+import json
+import sqlite3
+
+import pytest
+from fastapi.testclient import TestClient
+from app import main
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, "DATA", tmp_path)
+    monkeypatch.setattr(main, "DB", tmp_path / "test.db")
+    monkeypatch.setattr(main, "API_TOKEN", "test-token")
+    monkeypatch.setattr(main, "make_plan", fake_plan)
+    monkeypatch.setattr(main, "STOP", __import__("threading").Event())
+    monkeypatch.setattr(main, "POLL_SECONDS", 60)
+    with TestClient(main.app) as test_client:
+        yield test_client
+
+
+def fake_plan(instruction):
+    async def result():
+        return {
+            "summary": "Test plan",
+            "deliverables": [{
+                "name": "Prototype",
+                "discipline": "game design",
+                "task": "Create prototype",
+                "acceptance_criteria": ["Runs"],
+            }],
+            "dependencies": [],
+            "risks": [],
+            "needs_user_approval": True,
+        }
+    return result()
+
+
+HEADERS = {"X-Studio-Token": "test-token"}
+
+
+def create_job(client, instruction="Make a small platform game"):
+    return client.post(
+        "/jobs", headers=HEADERS, json={"instruction": instruction}
+    )
+
+
+def test_health_and_rejection_flow(client):
+    assert client.get("/health").json()["ok"] is True
+    response = create_job(client)
+    assert response.status_code == 200
+    job_id = response.json()["id"]
+    assert response.json()["status"] == "awaiting_approval"
+    rejected = client.post(
+        f"/jobs/{job_id}/approval", headers=HEADERS,
+        json={"approved": False},
+    )
+    assert rejected.json()["status"] == "rejected"
+    assert client.get("/jobs", headers={"X-Studio-Token": "wrong"}).status_code == 401
+
+
+def test_missing_job(client):
+    assert client.get("/jobs/not-real", headers=HEADERS).status_code == 404
+
+
+def test_approval_cannot_be_replayed(client):
+    job_id = create_job(client).json()["id"]
+    first = client.post(
+        f"/jobs/{job_id}/approval", headers=HEADERS,
+        json={"approved": False},
+    )
+    second = client.post(
+        f"/jobs/{job_id}/approval", headers=HEADERS,
+        json={"approved": True},
+    )
+    assert first.status_code == 200
+    assert second.status_code == 409
+
+
+def test_auth_fails_closed_without_configured_token(client, monkeypatch):
+    monkeypatch.setattr(main, "API_TOKEN", "")
+    assert client.get("/jobs").status_code == 503
+
+
+def test_provider_error_redacts_credentials(monkeypatch):
+    monkeypatch.setattr(main.provider, "openai_key", "sk-test-secret-value")
+    monkeypatch.setattr(main.provider, "anthropic_key", "")
+    monkeypatch.setattr(main, "API_TOKEN", "studio-test-secret")
+    message = main.safe_error(RuntimeError(
+        "request failed with sk-test-secret-value and studio-test-secret"
+    ))
+    assert "sk-test-secret-value" not in message
+    assert "studio-test-secret" not in message
+    assert "[REDACTED]" in message
+
+
+def test_invalid_header_error_is_generic():
+    class InvalidHeader(Exception):
+        pass
+    message = main.safe_error(InvalidHeader("sensitive header value"))
+    assert "sensitive header value" not in message
+    assert "invalid characters" in message
+
+
+def test_provider_rejects_embedded_whitespace(monkeypatch):
+    import asyncio
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test\nsecret")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    configured = main.Provider()
+    with pytest.raises(RuntimeError, match="invalid"):
+        asyncio.run(configured.ask("system", "user"))
+
+
+@pytest.mark.parametrize("payload", [{}, {"instruction": "ab"}, {"instruction": "x" * 12001}])
+def test_create_job_validates_instruction(client, payload):
+    response = client.post("/jobs", headers=HEADERS, json=payload)
+    assert response.status_code == 422
+
+
+def test_provider_failure_returns_sanitised_503(client, monkeypatch):
+    async def fail(_instruction):
+        raise RuntimeError("provider temporarily unavailable")
+    monkeypatch.setattr(main, "make_plan", fail)
+    response = create_job(client)
+    assert response.status_code == 503
+    assert response.json()["detail"] == "provider temporarily unavailable"
+
+
+def test_list_and_get_job(client):
+    created = create_job(client).json()
+    listed = client.get("/jobs", headers=HEADERS)
+    fetched = client.get(f"/jobs/{created['id']}", headers=HEADERS)
+    assert listed.status_code == fetched.status_code == 200
+    assert any(item["id"] == created["id"] for item in listed.json())
+    assert fetched.json()["plan"]["summary"] == "Test plan"
+
+
+def test_approved_job_is_claimed_only_once(client):
+    main.init_db()
+    with sqlite3.connect(main.DB) as connection:
+        connection.execute(
+            "INSERT INTO jobs(id,prompt,status,plan,created_at,updated_at,approved) "
+            "VALUES(?,?,?,?,?,?,1)",
+            ("claim-test", "test prompt", "approved",
+             json.dumps({"deliverables": []}), main.now(), main.now()),
+        )
+    first = main.claim_next_job()
+    second = main.claim_next_job()
+    assert first == ("claim-test", {"deliverables": []})
+    assert second is None
+    with sqlite3.connect(main.DB) as connection:
+        status = connection.execute(
+            "SELECT status FROM jobs WHERE id='claim-test'"
+        ).fetchone()[0]
+    assert status == "running"
+
+
+def insert_running_job():
+    with sqlite3.connect(main.DB) as connection:
+        connection.execute(
+            "INSERT INTO jobs(id,prompt,status,plan,created_at,updated_at,approved) "
+            "VALUES(?,?,?,?,?,?,1)",
+            ("worker-test", "test prompt", "running",
+             json.dumps({"deliverables": []}), main.now(), main.now()),
+        )
+
+
+def test_process_claimed_job_persists_success(client, monkeypatch):
+    async def succeed(_plan):
+        return {"deliverables": [{"deliverable": "Prototype"}]}
+    monkeypatch.setattr(main, "execute_plan", succeed)
+    insert_running_job()
+
+    main.process_claimed_job("worker-test", {"deliverables": []})
+
+    with sqlite3.connect(main.DB) as connection:
+        row = connection.execute(
+            "SELECT status,result,error FROM jobs WHERE id='worker-test'"
+        ).fetchone()
+    assert row[0] == "completed"
+    assert json.loads(row[1]) == {"deliverables": [{"deliverable": "Prototype"}]}
+    assert row[2] is None
+
+
+def test_process_claimed_job_persists_sanitised_failure(client, monkeypatch):
+    async def fail(_plan):
+        raise RuntimeError("specialist provider failed")
+    monkeypatch.setattr(main, "execute_plan", fail)
+    insert_running_job()
+
+    main.process_claimed_job("worker-test", {"deliverables": []})
+
+    with sqlite3.connect(main.DB) as connection:
+        row = connection.execute(
+            "SELECT status,error FROM jobs WHERE id='worker-test'"
+        ).fetchone()
+    assert row[0] == "failed"
+    assert row[1] == "specialist provider failed"
+
+
+def test_startup_recovery_marks_interrupted_jobs_failed(client):
+    with sqlite3.connect(main.DB) as connection:
+        connection.execute(
+            "INSERT INTO jobs(id,prompt,status,plan,created_at,updated_at,approved) "
+            "VALUES(?,?,?,?,?,?,1)",
+            ("interrupted-test", "test prompt", "running",
+             json.dumps({"deliverables": []}), main.now(), main.now()),
+        )
+
+    recovered = main.recover_interrupted_jobs()
+
+    with sqlite3.connect(main.DB) as connection:
+        row = connection.execute(
+            "SELECT status,error FROM jobs WHERE id='interrupted-test'"
+        ).fetchone()
+    assert recovered == 1
+    assert row[0] == "failed"
+    assert "Submit a new job to retry" in row[1]
+
+
+def test_full_job_lifecycle_without_external_provider_calls(client, monkeypatch):
+    async def fake_execution(plan):
+        return {
+            "deliverables": [
+                {"deliverable": item["name"], "work_package": "Mocked output"}
+                for item in plan["deliverables"]
+            ]
+        }
+    monkeypatch.setattr(main, "execute_plan", fake_execution)
+
+    created = create_job(client)
+    assert created.status_code == 200
+    job_id = created.json()["id"]
+    assert created.json()["status"] == "awaiting_approval"
+
+    approved = client.post(
+        f"/jobs/{job_id}/approval",
+        headers=HEADERS,
+        json={"approved": True},
+    )
+    assert approved.status_code == 200
+    assert approved.json()["status"] == "approved"
+
+    claimed = main.claim_next_job()
+    assert claimed is not None
+    assert claimed[0] == job_id
+    main.process_claimed_job(*claimed)
+
+    completed = client.get(f"/jobs/{job_id}", headers=HEADERS)
+    assert completed.status_code == 200
+    assert completed.json()["status"] == "completed"
+    assert completed.json()["result"]["deliverables"][0]["work_package"] == "Mocked output"
+
+
+def test_dashboard_uses_session_storage_not_local_storage(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "sessionStorage" in response.text
+    assert "localStorage" not in response.text
+
+
 def test_security_headers_are_applied(client):
     response = client.get("/")
     assert response.headers["x-content-type-options"] == "nosniff"
@@ -6,6 +265,7 @@ def test_security_headers_are_applied(client):
     assert response.headers["referrer-policy"] == "no-referrer"
     assert response.headers["cache-control"] == "no-store"
     assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
+
 
 def test_plan_rejects_more_than_eight_deliverables(monkeypatch):
     async def oversized(_system, _user):
