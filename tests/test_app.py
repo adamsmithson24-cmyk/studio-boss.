@@ -93,7 +93,9 @@ def test_provider_error_redacts_credentials():
 
 
 def test_invalid_header_error_is_generic():
-    message = main.safe_error(main.httpx.InvalidHeader("sensitive header value"))
+    class InvalidHeader(Exception):
+        pass
+    message = main.safe_error(InvalidHeader("sensitive header value"))
     assert "sensitive header value" not in message
     assert "invalid characters" in message
 
