@@ -283,3 +283,38 @@ def test_plan_rejects_non_object_deliverables(monkeypatch):
     with pytest.raises(RuntimeError, match="invalid plan format"):
         import asyncio
         asyncio.run(main.make_plan("Build a game"))
+
+
+@pytest.mark.parametrize("plan", [
+    {"summary": "", "deliverables": [{}], "dependencies": [], "risks": [], "needs_user_approval": True},
+    {"summary": "Plan", "deliverables": [{"name": "A", "discipline": "B", "task": "C", "acceptance_criteria": []}], "dependencies": [], "risks": [], "needs_user_approval": True},
+    {"summary": "Plan", "deliverables": [{"name": "A", "discipline": "B", "task": "C", "acceptance_criteria": ["ok"]}], "dependencies": [], "risks": [], "needs_user_approval": "yes"},
+    {"summary": "Plan", "deliverables": [{"name": "A", "discipline": "B", "task": "C", "acceptance_criteria": ["ok"]}], "dependencies": "none", "risks": [], "needs_user_approval": True},
+])
+def test_plan_rejects_incomplete_or_malformed_structure(monkeypatch, plan):
+    async def malformed(_system, _user):
+        return json.dumps(plan)
+    monkeypatch.setattr(main.provider, "ask", malformed)
+    with pytest.raises(RuntimeError, match="invalid plan format"):
+        import asyncio
+        asyncio.run(main.make_plan("Build a game"))
+
+
+def test_plan_accepts_complete_bounded_structure(monkeypatch):
+    valid = {
+        "summary": "A small playable prototype",
+        "deliverables": [{
+            "name": "Prototype",
+            "discipline": "game design",
+            "task": "Define the core loop",
+            "acceptance_criteria": ["Core loop is documented"],
+        }],
+        "dependencies": [],
+        "risks": ["Scope may expand"],
+        "needs_user_approval": True,
+    }
+    async def response(_system, _user):
+        return json.dumps(valid)
+    monkeypatch.setattr(main.provider, "ask", response)
+    import asyncio
+    assert asyncio.run(main.make_plan("Build a game")) == valid
