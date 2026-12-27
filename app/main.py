@@ -65,8 +65,8 @@ class Provider:
     """HTTP adapter for one configured model provider."""
 
     def __init__(self):
-        self.openai_key = os.getenv("OPENAI_API_KEY", "")
-        self.anthropic_key = os.getenv("ANTHROPIC_API_KEY", "")
+        self.openai_key = os.getenv("OPENAI_API_KEY", "").strip()
+        self.anthropic_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
 
     async def ask(self, system: str, user: str) -> str:
         if self.openai_key:
@@ -330,7 +330,15 @@ async def create_job(
     try:
         plan = await make_plan(body.instruction)
     except Exception as exc:
-        raise HTTPException(503, str(exc)) from exc
+        # Provider/header exceptions can include credential material. Never send
+        # raw exception text back to the browser.
+        detail = str(exc)
+        for secret in (provider.openai_key, provider.anthropic_key, API_TOKEN):
+            if secret:
+                detail = detail.replace(secret, "[REDACTED]")
+        if isinstance(exc, httpx.InvalidHeader):
+            detail = "The model provider API key contains invalid whitespace or control characters. Check and re-enter the key in Render."
+        raise HTTPException(503, detail[:500]) from None
     with connect() as connection:
         connection.execute(
             "INSERT INTO jobs(id,prompt,status,plan,created_at,updated_at) "
