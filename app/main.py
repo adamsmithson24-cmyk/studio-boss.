@@ -267,6 +267,26 @@ async def lifespan(app: FastAPI):
 app = FastAPI(title="Studio Boss", version="0.1.0", lifespan=lifespan)
 
 
+@app.middleware("http")
+async def security_headers(request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = (
+        "camera=(), microphone=(), geolocation=()"
+    )
+    response.headers["Cache-Control"] = "no-store"
+    if request.url.path == "/":
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'none'; script-src 'unsafe-inline'; "
+            "style-src 'unsafe-inline'; connect-src 'self'; "
+            "img-src 'self' data:; base-uri 'none'; "
+            "frame-ancestors 'none'; form-action 'none'"
+        )
+    return response
+
+
 def safe_error(exc: Exception) -> str:
     if type(exc).__name__ in {"InvalidHeader", "LocalProtocolError"}:
         return "Provider API key contains invalid characters. Re-enter it in the hosting dashboard."
