@@ -151,11 +151,34 @@ async def make_plan(instruction: str) -> dict[str, Any]:
     raw = await provider.ask(system, instruction)
     try:
         plan = json.loads(raw)
-        deliverables = plan.get("deliverables") if isinstance(plan, dict) else None
+        if not isinstance(plan, dict):
+            raise ValueError("Plan must be a JSON object")
+        summary = plan.get("summary")
+        if not isinstance(summary, str) or not summary.strip() or len(summary) > 2000:
+            raise ValueError("Plan summary must be a non-empty string of at most 2000 characters")
+        deliverables = plan.get("deliverables")
         if not isinstance(deliverables, list) or not 1 <= len(deliverables) <= 8:
             raise ValueError("Plan must contain between 1 and 8 deliverables")
-        if any(not isinstance(item, dict) for item in deliverables):
-            raise ValueError("Every deliverable must be an object")
+        for index, item in enumerate(deliverables):
+            if not isinstance(item, dict):
+                raise ValueError("Every deliverable must be an object")
+            for field in ("name", "discipline", "task"):
+                value = item.get(field)
+                if not isinstance(value, str) or not value.strip() or len(value) > 2000:
+                    raise ValueError(f"Deliverable {index + 1} has an invalid {field}")
+            criteria = item.get("acceptance_criteria")
+            if not isinstance(criteria, list) or not 1 <= len(criteria) <= 12:
+                raise ValueError(f"Deliverable {index + 1} must have 1 to 12 acceptance criteria")
+            if any(not isinstance(value, str) or not value.strip() or len(value) > 1000 for value in criteria):
+                raise ValueError(f"Deliverable {index + 1} has invalid acceptance criteria")
+        for field in ("dependencies", "risks"):
+            values = plan.get(field)
+            if not isinstance(values, list) or len(values) > 20:
+                raise ValueError(f"Plan {field} must be an array of at most 20 strings")
+            if any(not isinstance(value, str) or len(value) > 1000 for value in values):
+                raise ValueError(f"Plan {field} contains an invalid entry")
+        if not isinstance(plan.get("needs_user_approval"), bool):
+            raise ValueError("Plan needs_user_approval must be a boolean")
         return plan
     except (json.JSONDecodeError, ValueError):
         raise RuntimeError("Boss returned an invalid plan format. Please retry.") from None
