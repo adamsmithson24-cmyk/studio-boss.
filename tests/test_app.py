@@ -214,3 +214,43 @@ def test_startup_recovery_marks_interrupted_jobs_failed(client):
     assert recovered == 1
     assert row[0] == "failed"
     assert "Submit a new job to retry" in row[1]
+
+def test_full_job_lifecycle_without_external_provider_calls(client, monkeypatch):
+    async def fake_execution(plan):
+        return {
+            "deliverables": [
+                {"deliverable": item["name"], "work_package": "Mocked output"}
+                for item in plan["deliverables"]
+            ]
+        }
+    monkeypatch.setattr(main, "execute_plan", fake_execution)
+
+    created = create_job(client)
+    assert created.status_code == 200
+    job_id = created.json()["id"]
+    assert created.json()["status"] == "awaiting_approval"
+
+    approved = client.post(
+        f"/jobs/{job_id}/approval",
+        headers=HEADERS,
+        json={"approved": True},
+    )
+    assert approved.status_code == 200
+    assert approved.json()["status"] == "approved"
+
+    claimed = main.claim_next_job()
+    assert claimed is not None
+    assert claimed[0] == job_id
+    main.process_claimed_job(*claimed)
+
+    completed = client.get(f"/jobs/{job_id}", headers=HEADERS)
+    assert completed.status_code == 200
+    assert completed.json()["status"] == "completed"
+    assert completed.json()["result"]["deliverables"][0]["work_package"] == "Mocked output"
+
+
+def test_dashboard_uses_session_storage_not_local_storage(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "sessionStorage" in response.text
+    assert "localStorage" not in response.text
