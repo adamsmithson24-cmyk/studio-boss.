@@ -289,7 +289,8 @@ async function submitJob(){
  finally{askButton.disabled=false;askButton.textContent='Ask the Boss';}
 }
 async function approve(id,approved){
- try{const r=await api('/jobs/'+id+'/approval',{method:'POST',body:JSON.stringify({approved})});
+ try{
+  const r=await api('/jobs/'+id+'/approval',{method:'POST',body:JSON.stringify({approved})});
   const j=await r.json().catch(()=>({detail:'Unreadable server response'}));
   if(!r.ok) throw new Error(j.detail||'Request failed ('+r.status+').');
   message.textContent=approved?'Work packages approved. The specialists are starting.':'Plan rejected.';
@@ -301,9 +302,17 @@ async function load(){
   const r=await api('/jobs');
   if(!r.ok){jobs.textContent=r.status===401?'Token not recognised. Check the access token.':'Enter your access token to view jobs.';return;}
   const data=await r.json();
-  jobs.innerHTML=data.map(j=>'<div class="job"><b>'+esc(j.status.toUpperCase())+'</b> · '+esc(j.id.slice(0,8))+'<p>'+esc(j.prompt)+'</p>'+
-   (j.plan?'<pre>'+esc(JSON.stringify(j.plan,null,2))+'</pre>':'')+(j.result?'<pre>'+esc(JSON.stringify(j.result,null,2))+'</pre>':'')+
-   (j.error?'<pre>'+esc(j.error)+'</pre>':'')+(j.status==='awaiting_approval'?'<button type="button" onclick="approve(\''+j.id+'\',true)">Approve work packages</button> <button type="button" onclick="approve(\''+j.id+'\',false)">Reject</button>':'')+'</div>').join('')||'<p class="muted">No jobs yet.</p>';
+  jobs.innerHTML=data.map(j=>{
+   const controls=j.status==='awaiting_approval'
+    ? '<button type="button" data-approve="'+esc(j.id)+'">Approve work packages</button> <button type="button" data-reject="'+esc(j.id)+'">Reject</button>'
+    : '';
+   return '<div class="job"><b>'+esc(j.status.toUpperCase())+'</b> · '+esc(j.id.slice(0,8))+'<p>'+esc(j.prompt)+'</p>'+
+    (j.plan?'<pre>'+esc(JSON.stringify(j.plan,null,2))+'</pre>':'')+
+    (j.result?'<pre>'+esc(JSON.stringify(j.result,null,2))+'</pre>':'')+
+    (j.error?'<pre>'+esc(j.error)+'</pre>':'')+controls+'</div>';
+  }).join('')||'<p class="muted">No jobs yet.</p>';
+  jobs.querySelectorAll('[data-approve]').forEach(button=>button.addEventListener('click',()=>approve(button.dataset.approve,true)));
+  jobs.querySelectorAll('[data-reject]').forEach(button=>button.addEventListener('click',()=>approve(button.dataset.reject,false)));
  }catch(e){jobs.textContent='Dashboard connection error: '+e.message;}
 }
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
