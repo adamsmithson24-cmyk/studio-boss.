@@ -303,7 +303,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#cbd5e1}.muted{color:#9ca8
 </style></head><body><h1>Studio Boss</h1>
 <label>Studio access token <input id="token" type="password" placeholder="Paste your Studio access token"
 style="background:#1b222d;color:white;border:1px solid #394456;border-radius:8px;padding:10px;width:min(420px,90%)"
-onchange="localStorage.setItem('studioToken',this.value)"></label>
+onchange="sessionStorage.setItem('studioToken',this.value)"></label>
 <p>One brief in. A structured production plan out. Review and approve before specialist work packages are generated.</p>
 <textarea id="instruction" placeholder="Describe what you want to make, in your own words..."></textarea>
 <br><button id="askBoss" type="button">Ask the Boss</button><div id="message" class="muted" role="status" aria-live="polite"></div>
@@ -313,8 +313,8 @@ const instructionInput=document.getElementById('instruction');
 const askButton=document.getElementById('askBoss');
 const message=document.getElementById('message');
 const jobs=document.getElementById('jobs');
-tokenInput.value=localStorage.getItem('studioToken')||'';
-tokenInput.addEventListener('input',()=>localStorage.setItem('studioToken',tokenInput.value.trim()));
+tokenInput.value=sessionStorage.getItem('studioToken')||'';
+tokenInput.addEventListener('input',()=>sessionStorage.setItem('studioToken',tokenInput.value.trim()));
 async function api(path,opts={}){
  const token=tokenInput.value.trim();
  if(!token) throw new Error('Paste your Studio access token into the box above first.');
