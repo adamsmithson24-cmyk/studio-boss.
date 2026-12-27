@@ -81,6 +81,13 @@ class Provider:
         self.anthropic_key = os.getenv("ANTHROPIC_API_KEY", "").strip()
 
     async def ask(self, system: str, user: str) -> str:
+        # External model calls can incur charges. They remain disabled unless
+        # the operator deliberately opts in through the hosting environment.
+        if os.getenv("ALLOW_BILLABLE_AI", "false").strip().lower() not in {"1", "true", "yes"}:
+            raise RuntimeError(
+                "External AI calls are disabled to prevent charges. "
+                "No provider request was sent."
+            )
         if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in self.openai_key):
             raise RuntimeError("OpenAI API key configuration is invalid. Re-enter it in the hosting dashboard.")
         if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in self.anthropic_key):
