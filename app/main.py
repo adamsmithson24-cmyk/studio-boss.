@@ -1,0 +1,370 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import sqlite3
+import threading
+import uuid
+from contextlib import asynccontextmanager
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+import httpx
+from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import HTMLResponse
+from pydantic import BaseModel, Field
+
+DATA = Path(os.getenv("STUDIO_DATA_DIR", "./data"))
+DB = DATA / "studio.db"
+DATA.mkdir(parents=True, exist_ok=True)
+API_TOKEN = os.getenv("STUDIO_API_TOKEN", "")
+POLL_SECONDS = float(os.getenv("WORKER_POLL_SECONDS", "2"))
+
+SCHEMA = """CREATE TABLE IF NOT EXISTS jobs (
+ id TEXT PRIMARY KEY, prompt TEXT NOT NULL, status TEXT NOT NULL,
+ plan TEXT, result TEXT, error TEXT, created_at TEXT NOT NULL,
+ updated_at TEXT NOT NULL, approved INTEGER NOT NULL DEFAULT 0
+);"""
+
+
+def connect():
+    c = sqlite3.connect(DB, timeout=30)
+    c.row_factory = sqlite3.Row
+    c.execute("PRAGMA journal_mode=WAL")
+    c.execute("PRAGMA busy_timeout=30000")
+    return c
+
+
+def init_db():
+    with connect() as c:
+        c.execute(SCHEMA)
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def safe_json(value):
+    try:
+        return json.loads(value) if value else None
+    except (TypeError, json.JSONDecodeError):
+        return None
+
+
+class JobIn(BaseModel):
+    instruction: str = Field(min_length=3, max_length=12000)
+
+
+class ApprovalIn(BaseModel):
+    approved: bool
+
+
+class Provider:
+    """HTTP adapter for one configured model provider."""
+
+    def __init__(self):
+        self.openai_key = os.getenv("OPENAI_API_KEY", "")
+        self.anthropic_key = os.getenv("ANTHROPIC_API_KEY", "")
+
+    async def ask(self, system: str, user: str) -> str:
+        if self.openai_key:
+            async with httpx.AsyncClient(timeout=120) as client:
+                response = await client.post(
+                    "https://api.openai.com/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {self.openai_key}"},
+                    json={
+                        "model": os.getenv("OPENAI_MODEL", "gpt-4.1-mini"),
+                        "messages": [
+                            {"role": "system", "content": system},
+                            {"role": "user", "content": user},
+                        ],
+                    },
+                )
+                response.raise_for_status()
+                return response.json()["choices"][0]["message"]["content"]
+
+        if self.anthropic_key:
+            async with httpx.AsyncClient(timeout=120) as client:
+                response = await client.post(
+                    "https://api.anthropic.com/v1/messages",
+                    headers={
+                        "x-api-key": self.anthropic_key,
+                        "anthropic-version": "2023-06-01",
+                        "content-type": "application/json",
+                    },
+                    json={
+                        "model": os.getenv(
+                            "ANTHROPIC_MODEL", "claude-3-7-sonnet-latest"
+                        ),
+                        "max_tokens": 4000,
+                        "system": system,
+                        "messages": [{"role": "user", "content": user}],
+                    },
+                )
+                response.raise_for_status()
+                return "".join(
+                    part.get("text", "")
+                    for part in response.json()["content"]
+                    if part.get("type") == "text"
+                )
+
+        raise RuntimeError(
+            "No model provider configured. Set OPENAI_API_KEY or ANTHROPIC_API_KEY."
+        )
+
+
+provider = Provider()
+STOP = threading.Event()
+worker_thread = None
+
+
+async def make_plan(instruction: str) -> dict[str, Any]:
+    system = (
+        "You are the production director for a multi-discipline AI studio. "
+        "Convert the user's natural-language request into a practical, testable "
+        "production plan. Return ONLY valid JSON with keys: summary (string), "
+        "deliverables (array of {name, discipline, task, acceptance_criteria}), "
+        "dependencies (array of strings), risks (array of strings), "
+        "needs_user_approval (boolean). Keep tasks small, explicit and independently "
+        "executable. Do not claim external tools ran. Never expose secrets. "
+        "If unclear, state assumptions in risks."
+    )
+    raw = await provider.ask(system, instruction)
+    try:
+        plan = json.loads(raw)
+        if not isinstance(plan, dict) or not isinstance(plan.get("deliverables"), list):
+            raise ValueError("Plan must be an object containing a deliverables array")
+        return plan
+    except (json.JSONDecodeError, ValueError) as exc:
+        raise RuntimeError(f"Boss returned invalid plan JSON: {raw[:500]}") from exc
+
+
+async def execute_plan(plan: dict[str, Any]) -> dict[str, Any]:
+    semaphore = asyncio.Semaphore(3)
+
+    async def run_specialist(item):
+        async with semaphore:
+            discipline = item.get("discipline", "general")
+            system = (
+                f"You are the {discipline} specialist in a supervised AI production "
+                "studio. Produce a detailed, actionable work package for this "
+                "deliverable. Include concrete steps, files/assets expected, "
+                "validation checks and handoff notes. Do not claim to have created "
+                "files or run tools. Do not execute code."
+            )
+            brief = await provider.ask(
+                system, json.dumps(item, ensure_ascii=False)
+            )
+            return {
+                "deliverable": item.get("name", "Untitled"),
+                "discipline": discipline,
+                "work_package": brief,
+            }
+
+    deliverables = plan.get("deliverables", [])
+    results = await asyncio.gather(*(run_specialist(item) for item in deliverables))
+    return {
+        "deliverables": results,
+        "execution_mode": "parallel_supervised_work_packages",
+        "parallel_limit": 3,
+        "note": (
+            "Specialist briefs run concurrently. External production tools and "
+            "autonomous code execution are intentionally gated until connected."
+        ),
+    }
+
+
+def worker_loop():
+    while not STOP.is_set():
+        try:
+            with connect() as connection:
+                row = connection.execute(
+                    "SELECT * FROM jobs WHERE status='approved' AND approved=1 "
+                    "ORDER BY created_at LIMIT 1"
+                ).fetchone()
+                if row:
+                    connection.execute(
+                        "UPDATE jobs SET status='running',updated_at=? WHERE id=? "
+                        "AND status='approved'",
+                        (now(), row["id"]),
+                    )
+                    job_id, plan = row["id"], safe_json(row["plan"])
+                else:
+                    job_id = None
+
+            if job_id:
+                try:
+                    result = asyncio.run(execute_plan(plan or {}))
+                    with connect() as connection:
+                        connection.execute(
+                            "UPDATE jobs SET status='completed',result=?,updated_at=? "
+                            "WHERE id=? AND status='running'",
+                            (json.dumps(result), now(), job_id),
+                        )
+                except Exception as exc:
+                    with connect() as connection:
+                        connection.execute(
+                            "UPDATE jobs SET status='failed',error=?,updated_at=? "
+                            "WHERE id=? AND status='running'",
+                            (str(exc)[:2000], now(), job_id),
+                        )
+            else:
+                STOP.wait(POLL_SECONDS)
+        except Exception:
+            STOP.wait(POLL_SECONDS)
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global worker_thread
+    init_db()
+    STOP.clear()
+    worker_thread = threading.Thread(target=worker_loop, daemon=True)
+    worker_thread.start()
+    yield
+    STOP.set()
+    if worker_thread:
+        worker_thread.join(timeout=3)
+
+
+app = FastAPI(title="Studio Boss", version="0.1.0", lifespan=lifespan)
+
+
+def authorize(x_studio_token: str | None):
+    if not API_TOKEN:
+        raise HTTPException(503, "Studio access token is not configured.")
+    if x_studio_token != API_TOKEN:
+        raise HTTPException(401, "Invalid studio token")
+
+
+@app.get("/health")
+def health():
+    return {"ok": True, "service": "studio-boss", "version": "0.1.0"}
+
+
+@app.get("/", response_class=HTMLResponse)
+def dashboard():
+    return HTMLResponse("""<!doctype html>
+<html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Studio Boss</title><style>
+body{font:16px system-ui;background:#101319;color:#edf1f7;max-width:900px;margin:40px auto;padding:0 18px}
+h1{font-size:30px}p{color:#aeb8c8}
+textarea{width:100%;min-height:130px;background:#1b222d;color:white;border:1px solid #394456;border-radius:10px;padding:12px;font:inherit;box-sizing:border-box}
+button{background:#e68a36;color:#171717;border:0;border-radius:8px;padding:12px 18px;font-weight:700;margin:12px 0;cursor:pointer}
+.job{background:#1b222d;border:1px solid #394456;border-radius:10px;padding:14px;margin:12px 0}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#cbd5e1}.muted{color:#9ca8b8}
+</style></head><body><h1>Studio Boss</h1>
+<label>Studio access token <input id="token" type="password" placeholder="Paste your Studio access token"
+style="background:#1b222d;color:white;border:1px solid #394456;border-radius:8px;padding:10px;width:min(420px,90%)"
+onchange="localStorage.setItem('studioToken',this.value)"></label>
+<p>One brief in. A structured production plan out. Review and approve before specialist work packages are generated.</p>
+<textarea id="instruction" placeholder="Describe what you want to make, in your own words..."></textarea>
+<br><button onclick="submitJob()">Ask the Boss</button><div id="message" class="muted"></div>
+<h2>Studio jobs</h2><div id="jobs"></div><script>
+document.getElementById('token').value=localStorage.getItem('studioToken')||'';
+async function api(path,opts={}){let token=localStorage.getItem('studioToken')||'';return fetch(path,{...opts,headers:{'Content-Type':'application/json','X-Studio-Token':token,...(opts.headers||{})}})}
+async function submitJob(){let instruction=document.getElementById('instruction').value.trim();if(!instruction)return;
+let r=await api('/jobs',{method:'POST',body:JSON.stringify({instruction})});let j=await r.json();
+document.getElementById('message').textContent=r.ok?'Boss has prepared a plan for review.':'Error: '+(j.detail||r.status);
+if(r.ok)document.getElementById('instruction').value='';load();}
+async function approve(id,approved){let r=await api('/jobs/'+id+'/approval',{method:'POST',body:JSON.stringify({approved})});
+if(!r.ok){let j=await r.json();document.getElementById('message').textContent='Error: '+(j.detail||r.status);}load();}
+async function load(){let r=await api('/jobs');if(!r.ok){document.getElementById('jobs').textContent='Enter your access token to view jobs.';return}
+let data=await r.json();document.getElementById('jobs').innerHTML=data.map(j=>'<div class="job"><b>'+esc(j.status.toUpperCase())+'</b> · '+esc(j.id.slice(0,8))+'<p>'+esc(j.prompt)+'</p>'+
+(j.plan?'<pre>'+esc(JSON.stringify(j.plan,null,2))+'</pre>':'')+(j.result?'<pre>'+esc(JSON.stringify(j.result,null,2))+'</pre>':'')+
+(j.error?'<pre>'+esc(j.error)+'</pre>':'')+(j.status==='awaiting_approval'?'<button onclick="approve(\''+j.id+'\',true)">Approve work packages</button> <button onclick="approve(\''+j.id+'\',false)">Reject</button>':'')+'</div>').join('')||'<p class="muted">No jobs yet.</p>'}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+load();setInterval(load,5000);
+</script></body></html>""")
+
+
+@app.post("/jobs")
+async def create_job(
+    body: JobIn, x_studio_token: str | None = Header(default=None)
+):
+    authorize(x_studio_token)
+    job_id, timestamp = str(uuid.uuid4()), now()
+    try:
+        plan = await make_plan(body.instruction)
+    except Exception as exc:
+        raise HTTPException(503, str(exc)) from exc
+    with connect() as connection:
+        connection.execute(
+            "INSERT INTO jobs(id,prompt,status,plan,created_at,updated_at) "
+            "VALUES(?,?,?,?,?,?)",
+            (
+                job_id,
+                body.instruction,
+                "awaiting_approval",
+                json.dumps(plan),
+                timestamp,
+                timestamp,
+            ),
+        )
+    return {"id": job_id, "status": "awaiting_approval", "plan": plan}
+
+
+@app.get("/jobs")
+def list_jobs(x_studio_token: str | None = Header(default=None)):
+    authorize(x_studio_token)
+    with connect() as connection:
+        rows = connection.execute(
+            "SELECT * FROM jobs ORDER BY created_at DESC LIMIT 100"
+        ).fetchall()
+    return [
+        {
+            "id": row["id"],
+            "prompt": row["prompt"],
+            "status": row["status"],
+            "plan": safe_json(row["plan"]),
+            "result": safe_json(row["result"]),
+            "error": row["error"],
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+        for row in rows
+    ]
+
+
+@app.post("/jobs/{job_id}/approval")
+def approval(
+    job_id: str,
+    body: ApprovalIn,
+    x_studio_token: str | None = Header(default=None),
+):
+    authorize(x_studio_token)
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT status FROM jobs WHERE id=?", (job_id,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Job not found")
+        if row["status"] != "awaiting_approval":
+            raise HTTPException(409, "Job is not awaiting approval")
+        status = "approved" if body.approved else "rejected"
+        connection.execute(
+            "UPDATE jobs SET status=?,approved=?,updated_at=? WHERE id=?",
+            (status, int(body.approved), now(), job_id),
+        )
+    return {"id": job_id, "status": status}
+
+
+@app.get("/jobs/{job_id}")
+def get_job(job_id: str, x_studio_token: str | None = Header(default=None)):
+    authorize(x_studio_token)
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT * FROM jobs WHERE id=?", (job_id,)
+        ).fetchone()
+    if not row:
+        raise HTTPException(404, "Job not found")
+    return {
+        "id": row["id"],
+        "prompt": row["prompt"],
+        "status": row["status"],
+        "plan": safe_json(row["plan"]),
+        "result": safe_json(row["result"]),
+        "error": row["error"],
+    }
