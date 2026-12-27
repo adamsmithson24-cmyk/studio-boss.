@@ -329,3 +329,14 @@ def test_provider_calls_are_disabled_by_default(monkeypatch):
     configured = main.Provider()
     with pytest.raises(RuntimeError, match="No provider request was sent"):
         asyncio.run(configured.ask("system", "user"))
+
+
+def test_every_job_endpoint_requires_authentication(client):
+    created = create_job(client).json()
+    job_id = created["id"]
+    assert client.post("/jobs", json={"instruction": "Make a game"}).status_code == 401
+    assert client.get("/jobs").status_code == 401
+    assert client.get(f"/jobs/{job_id}").status_code == 401
+    assert client.post(
+        f"/jobs/{job_id}/approval", json={"approved": True}
+    ).status_code == 401
