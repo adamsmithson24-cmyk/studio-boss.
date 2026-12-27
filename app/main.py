@@ -203,32 +203,39 @@ def claim_next_job():
         return row["id"], safe_json(row["plan"])
 
 
+def process_claimed_job(job_id: str, plan: dict[str, Any] | None) -> None:
+    """Execute one already-claimed job and persist a terminal state."""
+    try:
+        result = asyncio.run(execute_plan(plan or {}))
+        with connect() as connection:
+            connection.execute(
+                "UPDATE jobs SET status='completed',result=?,error=NULL,updated_at=? "
+                "WHERE id=? AND status='running'",
+                (json.dumps(result), now(), job_id),
+            )
+    except Exception as exc:
+        with connect() as connection:
+            connection.execute(
+                "UPDATE jobs SET status='failed',error=?,updated_at=? "
+                "WHERE id=? AND status='running'",
+                (safe_error(exc)[:500], now(), job_id),
+            )
+
+
 def worker_loop():
     while not STOP.is_set():
         try:
             claimed = claim_next_job()
             if claimed:
-                job_id, plan = claimed
-
-            if claimed:
-                try:
-                    result = asyncio.run(execute_plan(plan or {}))
-                    with connect() as connection:
-                        connection.execute(
-                            "UPDATE jobs SET status='completed',result=?,updated_at=? "
-                            "WHERE id=? AND status='running'",
-                            (json.dumps(result), now(), job_id),
-                        )
-                except Exception as exc:
-                    with connect() as connection:
-                        connection.execute(
-                            "UPDATE jobs SET status='failed',error=?,updated_at=? "
-                            "WHERE id=? AND status='running'",
-                            (safe_error(exc)[:500], now(), job_id),
-                        )
+                process_claimed_job(*claimed)
             else:
                 STOP.wait(POLL_SECONDS)
         except Exception:
+            # Keep the worker alive, but make infrastructure/DB failures observable.
+            import logging
+            logging.getLogger("studio_boss.worker").exception(
+                "Worker loop iteration failed"
+            )
             STOP.wait(POLL_SECONDS)
 
 
