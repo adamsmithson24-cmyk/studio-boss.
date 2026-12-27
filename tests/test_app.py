@@ -103,7 +103,7 @@ def test_invalid_header_error_is_generic():
 
 def test_provider_rejects_embedded_whitespace(monkeypatch):
     import asyncio
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test\\nsecret")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test\nsecret")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "")
     configured = main.Provider()
     with pytest.raises(RuntimeError, match="invalid"):
