@@ -43,6 +43,17 @@ def init_db():
         c.execute(SCHEMA)
 
 
+def recover_interrupted_jobs():
+    """Fail jobs left running by a process restart; never silently re-bill them."""
+    with connect() as connection:
+        return connection.execute(
+            "UPDATE jobs SET status='failed',"
+            "error='Worker stopped before this job completed. Submit a new job to retry.',"
+            "updated_at=? WHERE status='running'",
+            (now(),),
+        ).rowcount
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -243,6 +254,7 @@ def worker_loop():
 async def lifespan(app: FastAPI):
     global worker_thread
     init_db()
+    recover_interrupted_jobs()
     STOP.clear()
     worker_thread = threading.Thread(target=worker_loop, daemon=True)
     worker_thread.start()
