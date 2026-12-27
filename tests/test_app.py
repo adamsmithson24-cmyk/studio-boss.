@@ -105,6 +105,7 @@ def test_provider_rejects_embedded_whitespace(monkeypatch):
     import asyncio
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test\nsecret")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    monkeypatch.setenv("ALLOW_BILLABLE_AI", "true")
     configured = main.Provider()
     with pytest.raises(RuntimeError, match="invalid"):
         asyncio.run(configured.ask("system", "user"))
@@ -318,3 +319,13 @@ def test_plan_accepts_complete_bounded_structure(monkeypatch):
     monkeypatch.setattr(main.provider, "ask", response)
     import asyncio
     assert asyncio.run(main.make_plan("Build a game")) == valid
+
+
+def test_provider_calls_are_disabled_by_default(monkeypatch):
+    import asyncio
+    monkeypatch.delenv("ALLOW_BILLABLE_AI", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    configured = main.Provider()
+    with pytest.raises(RuntimeError, match="No provider request was sent"):
+        asyncio.run(configured.ask("system", "user"))
