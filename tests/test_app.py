@@ -13,6 +13,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "API_TOKEN", "test-token")
     monkeypatch.setattr(main, "make_plan", fake_plan)
     monkeypatch.setattr(main, "STOP", __import__("threading").Event())
+    monkeypatch.setattr(main, "POLL_SECONDS", 60)
     with TestClient(main.app) as test_client:
         yield test_client
 
