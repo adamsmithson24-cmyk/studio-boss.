@@ -402,19 +402,20 @@ def approval(
     x_studio_token: str | None = Header(default=None),
 ):
     authorize(x_studio_token)
+    status = "approved" if body.approved else "rejected"
     with connect() as connection:
-        row = connection.execute(
-            "SELECT status FROM jobs WHERE id=?", (job_id,)
-        ).fetchone()
-        if not row:
-            raise HTTPException(404, "Job not found")
-        if row["status"] != "awaiting_approval":
-            raise HTTPException(409, "Job is not awaiting approval")
-        status = "approved" if body.approved else "rejected"
-        connection.execute(
-            "UPDATE jobs SET status=?,approved=?,updated_at=? WHERE id=?",
+        changed = connection.execute(
+            "UPDATE jobs SET status=?,approved=?,updated_at=? "
+            "WHERE id=? AND status='awaiting_approval'",
             (status, int(body.approved), now(), job_id),
-        )
+        ).rowcount
+        if changed != 1:
+            exists = connection.execute(
+                "SELECT 1 FROM jobs WHERE id=?", (job_id,)
+            ).fetchone()
+            if not exists:
+                raise HTTPException(404, "Job not found")
+            raise HTTPException(409, "Job is not awaiting approval")
     return {"id": job_id, "status": status}
 
 
