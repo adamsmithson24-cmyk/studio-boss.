@@ -774,7 +774,7 @@ def download_artifacts(job_id: str, x_studio_token: str | None = Header(default=
             "- [ ] Resolve failed specialist tasks before release.",
             "- [ ] Obtain human sign-off.",
         ])
-        archive.writestr("acceptance-checklist.md", "\\n".join(checklist))
+        archive.writestr("acceptance-checklist.md", "\n".join(checklist))
         for index, item in enumerate(deliverables, 1):
             name = safe_filename(str(item.get("deliverable", "deliverable")), f"deliverable-{index}")
             body = [
@@ -788,7 +788,7 @@ def download_artifacts(job_id: str, x_studio_token: str | None = Header(default=
                 body.extend(["## Specialist work package", "", str(item["work_package"]), ""])
             if item.get("error"):
                 body.extend(["## Error", "", str(item["error"]), ""])
-            archive.writestr(f"deliverables/{index:02d}-{name}.md", "\\n".join(body))
+            archive.writestr(f"deliverables/{index:02d}-{name}.md", "\n".join(body))
         for project_file in result.get("project_files", []):
             if isinstance(project_file, dict) and project_file.get("path") in {
                 "index.html", "styles.css", "app.js", "README.md"
