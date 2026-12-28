@@ -209,6 +209,40 @@ def test_process_claimed_job_marks_partial_results_completed_with_errors(client,
     assert json.loads(row[1])["deliverables"][1]["status"] == "failed"
 
 
+def test_process_claimed_job_rejects_missing_or_invalid_stored_plan(client):
+    insert_running_job()
+
+    main.process_claimed_job("worker-test", None)
+
+    with sqlite3.connect(main.DB) as connection:
+        row = connection.execute(
+            "SELECT status,error,result FROM jobs WHERE id='worker-test'"
+        ).fetchone()
+    assert row[0] == "failed"
+    assert "invalid or missing production plan" in row[1]
+    assert row[2] is None
+
+
+def test_process_claimed_job_does_not_claim_success_when_result_save_fails(client, monkeypatch):
+    async def succeed(_plan):
+        return {"deliverables": [{"deliverable": "Prototype"}]}
+    monkeypatch.setattr(main, "execute_plan", succeed)
+    insert_running_job()
+
+    def broken_connect():
+        raise sqlite3.OperationalError("simulated database outage")
+    monkeypatch.setattr(main, "connect", broken_connect)
+
+    main.process_claimed_job("worker-test", {"deliverables": [{"name": "Prototype"}]})
+
+    monkeypatch.undo()
+    with sqlite3.connect(main.DB) as connection:
+        row = connection.execute(
+            "SELECT status,result FROM jobs WHERE id='worker-test'"
+        ).fetchone()
+    assert row[0] == "running"
+    assert row[1] is None
+
 def test_process_claimed_job_persists_success(client, monkeypatch):
     async def succeed(_plan):
         return {"deliverables": [{"deliverable": "Prototype"}]}
