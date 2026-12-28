@@ -715,3 +715,29 @@ def test_rejection_remains_available_when_billable_ai_is_disabled(client, monkey
 
     assert response.status_code == 200
     assert response.json()["status"] == "rejected"
+
+
+def test_unknown_job_returns_not_found_when_billable_ai_is_disabled(client, monkeypatch):
+    monkeypatch.setenv("ALLOW_BILLABLE_AI", "false")
+    response = client.post(
+        "/jobs/not-real/approval",
+        headers=HEADERS,
+        json={"approved": True},
+    )
+    assert response.status_code == 404
+
+
+def test_running_job_returns_conflict_when_billable_ai_is_disabled(client, monkeypatch):
+    job_id = create_job(client).json()["id"]
+    with sqlite3.connect(main.DB) as connection:
+        connection.execute(
+            "UPDATE jobs SET status='running' WHERE id=?", (job_id,)
+        )
+    monkeypatch.setenv("ALLOW_BILLABLE_AI", "false")
+
+    response = client.post(
+        f"/jobs/{job_id}/approval",
+        headers=HEADERS,
+        json={"approved": True},
+    )
+    assert response.status_code == 409
