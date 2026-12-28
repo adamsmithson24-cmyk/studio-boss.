@@ -71,6 +71,54 @@ def safe_json(value):
         return None
 
 
+def workflow_layers(plan: dict[str, Any]) -> list[list[dict[str, Any]]]:
+    """Validate the specialist dependency graph and return deterministic runnable layers."""
+    deliverables = plan.get("deliverables")
+    if not isinstance(deliverables, list) or not 1 <= len(deliverables) <= 8:
+        raise ValueError("Workflow must contain between 1 and 8 deliverables")
+    seen = set()
+    for index, item in enumerate(deliverables, 1):
+        if not isinstance(item, dict):
+            raise ValueError(f"Deliverable {index} must be an object")
+        identifier = item.get("id") or f"task-{index:02d}"
+        if not isinstance(identifier, str) or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}", identifier):
+            raise ValueError(f"Deliverable {index} has an invalid id")
+        if identifier in seen:
+            raise ValueError(f"Duplicate deliverable id: {identifier}")
+        seen.add(identifier)
+        item["id"] = identifier
+        item["role"] = item.get("role") or str(item.get("discipline", "general")).strip().lower().replace(" ", "-")
+        if not isinstance(item["role"], str) or not item["role"].strip() or len(item["role"]) > 80:
+            raise ValueError(f"Deliverable {index} has an invalid specialist role")
+        dependencies = item.get("depends_on", [])
+        if not isinstance(dependencies, list) or len(dependencies) > 8:
+            raise ValueError(f"Deliverable {index} has invalid dependencies")
+        if any(not isinstance(dep, str) or not dep.strip() for dep in dependencies):
+            raise ValueError(f"Deliverable {index} has invalid dependency identifiers")
+        if len(set(dependencies)) != len(dependencies):
+            raise ValueError(f"Deliverable {index} repeats a dependency")
+        item["depends_on"] = dependencies
+    by_id = {item["id"]: item for item in deliverables}
+    for item in deliverables:
+        for dependency in item["depends_on"]:
+            if dependency not in by_id:
+                raise ValueError(f"Unknown dependency '{dependency}' for '{item['id']}'")
+            if dependency == item["id"]:
+                raise ValueError(f"Deliverable '{item['id']}' cannot depend on itself")
+    remaining = set(by_id)
+    completed = set()
+    layers = []
+    while remaining:
+        ready = [item for item in deliverables
+                 if item["id"] in remaining and set(item["depends_on"]).issubset(completed)]
+        if not ready:
+            raise ValueError("Specialist dependency graph contains a cycle")
+        layers.append(ready)
+        completed.update(item["id"] for item in ready)
+        remaining.difference_update(item["id"] for item in ready)
+    return layers
+
+
 def validate_stored_plan(plan: Any) -> dict[str, Any]:
     """Validate persisted plan data before handing it to specialist workers."""
     if not isinstance(plan, dict):
@@ -101,6 +149,7 @@ def validate_stored_plan(plan: Any) -> dict[str, Any]:
             raise ValueError(f"Plan {field} contains an invalid entry")
     if not isinstance(plan.get("needs_user_approval"), bool):
         raise ValueError("Plan needs_user_approval must be a boolean")
+    workflow_layers(plan)
     return plan
 
 
@@ -195,13 +244,16 @@ def make_local_plan(instruction: str) -> dict[str, Any]:
         "planning_mode": "offline_rule_based",
         "original_brief": instruction,
         "deliverables": [
-            {"name": "Production specification", "discipline": "production",
+            {"id": "production-spec", "role": "producer", "depends_on": [],
+             "name": "Production specification", "discipline": "production",
              "task": f"Translate this brief into a bounded specification: {instruction}",
              "acceptance_criteria": ["The requested outcome is restated clearly.", "Scope and exclusions are explicit; unknowns are marked as assumptions.", "Supplied platform and user constraints are recorded."]},
-            {"name": "Implementation work package", "discipline": "implementation",
+            {"id": "implementation-plan", "role": "implementation-specialist", "depends_on": ["production-spec"],
+             "name": "Implementation work package", "discipline": "implementation",
              "task": f"Prepare an actionable implementation breakdown for: {instruction}",
              "acceptance_criteria": ["Work is divided into small, ordered tasks.", "Inputs, dependencies and expected outputs are listed.", "No unverified implementation or tool execution is claimed."]},
-            {"name": "Quality and release plan", "discipline": "quality assurance",
+            {"id": "quality-plan", "role": "quality-and-release", "depends_on": ["implementation-plan"],
+             "name": "Quality and release plan", "discipline": "quality assurance",
              "task": f"Define how to verify and hand off the requested outcome: {instruction}",
              "acceptance_criteria": ["Acceptance checks are testable.", "Important failure cases and risks are recorded.", "A human review and release checklist is included."]},
         ],
@@ -356,7 +408,9 @@ def qa_generated_project(files: list[dict[str, str]]) -> dict[str, Any]:
 def execute_local_plan(plan: dict[str, Any]) -> dict[str, Any]:
     """Produce handoff documents locally, with no network or model usage."""
     results = []
-    for item in plan.get("deliverables", []):
+    layers = workflow_layers(plan)
+    for layer in layers:
+      for item in layer:
         steps = [
             "Confirm the brief and resolve assumptions before implementation.",
             "Complete the task in order and record decisions.",
@@ -365,7 +419,10 @@ def execute_local_plan(plan: dict[str, Any]) -> dict[str, Any]:
         ]
         document = [
             f"WORK PACKAGE: {item.get('name', 'Deliverable')}",
-            f"DISCIPLINE: {item.get('discipline', 'General')}", "",
+            f"WORK PACKAGE ID: {item['id']}",
+            f"SPECIALIST ROLE: {item['role']}",
+            f"DISCIPLINE: {item.get('discipline', 'General')}",
+            f"DEPENDENCIES: {', '.join(item['depends_on']) or 'None'}", "",
             "TASK", str(item.get("task", "")), "",
             "EXECUTION CHECKLIST",
             *[f"{index}. {step}" for index, step in enumerate(steps, 1)], "",
@@ -376,6 +433,9 @@ def execute_local_plan(plan: dict[str, Any]) -> dict[str, Any]:
         ]
         results.append({
             "deliverable": item.get("name", "Untitled"),
+            "work_package_id": item["id"],
+            "specialist_role": item["role"],
+            "depends_on": item["depends_on"],
             "discipline": item.get("discipline", "general"),
             "status": "prepared",
             "work_package": "\n".join(document),
@@ -404,6 +464,14 @@ def execute_local_plan(plan: dict[str, Any]) -> dict[str, Any]:
     return {
         "deliverables": results, "project_files": project_files or [],
         "qa_report": qa_report, "execution_summary": execution_summary,
+        "workflow": {
+            "layers": [[item["id"] for item in layer] for layer in layers],
+            "dependency_edges": [
+                {"from": dependency, "to": item["id"]}
+                for item in plan["deliverables"] for dependency in item["depends_on"]
+            ],
+            "execution_order": [item["id"] for layer in layers for item in layer],
+        },
         "execution_mode": "offline_local_templates",
         "parallel_limit": 1, "failed_count": 0,
         "note": "No external AI or production tools were used. Only explicitly supported task-tracker briefs generate an application; other briefs receive planning handoffs only.",
@@ -417,10 +485,11 @@ async def make_plan(instruction: str) -> dict[str, Any]:
         "You are the production director for a multi-discipline AI studio. "
         "Convert the user's natural-language request into a practical, testable "
         "production plan. Return ONLY valid JSON with keys: summary (string), "
-        "deliverables (array of {name, discipline, task, acceptance_criteria}), "
+        "deliverables (array of {id, role, name, discipline, task, acceptance_criteria, depends_on}), "
         "dependencies (array of strings), risks (array of strings), "
-        "needs_user_approval (boolean). Keep tasks small, explicit and independently "
-        "executable. Do not claim external tools ran. Never expose secrets. "
+        "needs_user_approval (boolean). Give every deliverable a unique short id and a distinct "
+        "specialist role. Use depends_on to reference prerequisite deliverable ids. "
+        "Keep tasks small and explicit. Do not claim external tools ran. Never expose secrets. "
         "If unclear, state assumptions in risks."
     )
     raw = await provider.ask(system, instruction)
@@ -454,59 +523,111 @@ async def make_plan(instruction: str) -> dict[str, Any]:
                 raise ValueError(f"Plan {field} contains an invalid entry")
         if not isinstance(plan.get("needs_user_approval"), bool):
             raise ValueError("Plan needs_user_approval must be a boolean")
+        workflow_layers(plan)
         return plan
     except (json.JSONDecodeError, ValueError):
         raise RuntimeError("Boss returned an invalid plan format. Please retry.") from None
 
 
 async def execute_plan(plan: dict[str, Any]) -> dict[str, Any]:
+    layers = workflow_layers(plan)
     if not billing_enabled():
         return execute_local_plan(plan)
     semaphore = asyncio.Semaphore(3)
+    outcomes_by_id = {}
 
     async def run_specialist(item):
         async with semaphore:
+            role = item["role"]
             discipline = item.get("discipline", "general")
             system = (
-                f"You are the {discipline} specialist in a supervised AI production "
-                "studio. Produce a detailed, actionable work package for this "
-                "deliverable. Include concrete steps, files/assets expected, "
-                "validation checks and handoff notes. Do not claim to have created "
-                "files or run tools. Do not execute code."
+                f"You are the {role} specialist in a supervised AI production studio. "
+                f"Your discipline is {discipline}. Produce only the work package assigned "
+                "to you. Respect prerequisite outputs supplied in the input. Include concrete "
+                "steps, expected files/assets, validation checks, assumptions and handoff notes. "
+                "Do not claim to have created files or run tools. Do not execute code."
             )
-            brief = await provider.ask(
-                system, json.dumps(item, ensure_ascii=False)
-            )
+            brief = {
+                "assignment": item,
+                "completed_prerequisites": [
+                    outcomes_by_id[dependency]
+                    for dependency in item["depends_on"]
+                ],
+            }
+            content = await provider.ask(system, json.dumps(brief, ensure_ascii=False))
             return {
+                "work_package_id": item["id"],
+                "specialist_role": role,
+                "depends_on": item["depends_on"],
                 "deliverable": item.get("name", "Untitled"),
                 "discipline": discipline,
-                "work_package": brief,
+                "work_package": content,
+                "status": "completed",
             }
 
-    deliverables = plan.get("deliverables", [])
-    outcomes = await asyncio.gather(
-        *(run_specialist(item) for item in deliverables),
-        return_exceptions=True,
-    )
     results = []
-    for item, outcome in zip(deliverables, outcomes):
-        if isinstance(outcome, Exception):
-            results.append({
+    for layer in layers:
+        runnable, blocked = [], []
+        for item in layer:
+            failed_dependencies = [
+                dependency for dependency in item["depends_on"]
+                if outcomes_by_id.get(dependency, {}).get("status") != "completed"
+            ]
+            if failed_dependencies:
+                blocked.append((item, failed_dependencies))
+            else:
+                runnable.append(item)
+        for item, failed_dependencies in blocked:
+            outcome = {
+                "work_package_id": item["id"],
+                "specialist_role": item["role"],
+                "depends_on": item["depends_on"],
                 "deliverable": item.get("name", "Untitled"),
                 "discipline": item.get("discipline", "general"),
-                "status": "failed",
-                "error": safe_error(outcome),
-            })
-        else:
-            results.append({**outcome, "status": "completed"})
+                "status": "blocked",
+                "blocked_by": failed_dependencies,
+            }
+            outcomes_by_id[item["id"]] = outcome
+            results.append(outcome)
+        completed = await asyncio.gather(
+            *(run_specialist(item) for item in runnable),
+            return_exceptions=True,
+        )
+        for item, outcome in zip(runnable, completed):
+            if isinstance(outcome, Exception):
+                result = {
+                    "work_package_id": item["id"],
+                    "specialist_role": item["role"],
+                    "depends_on": item["depends_on"],
+                    "deliverable": item.get("name", "Untitled"),
+                    "discipline": item.get("discipline", "general"),
+                    "status": "failed",
+                    "error": safe_error(outcome),
+                }
+            else:
+                result = outcome
+            outcomes_by_id[item["id"]] = result
+            results.append(result)
+    failed_count = sum(item["status"] == "failed" for item in results)
+    blocked_count = sum(item["status"] == "blocked" for item in results)
     return {
         "deliverables": results,
-        "execution_mode": "parallel_supervised_work_packages",
+        "workflow": {
+            "layers": [[item["id"] for item in layer] for layer in layers],
+            "dependency_edges": [
+                {"from": dependency, "to": item["id"]}
+                for item in plan["deliverables"] for dependency in item["depends_on"]
+            ],
+            "execution_order": [item["id"] for layer in layers for item in layer],
+        },
+        "execution_mode": "dependency_aware_supervised_specialists",
         "parallel_limit": 3,
-        "failed_count": sum(item["status"] == "failed" for item in results),
+        "failed_count": failed_count,
+        "blocked_count": blocked_count,
         "note": (
-            "Specialist briefs run concurrently. External production tools and "
-            "autonomous code execution are intentionally gated until connected."
+            "Specialists run in dependency-ordered layers; independent tasks may run "
+            "concurrently. Failed prerequisites block downstream work. External production "
+            "tools and autonomous code execution remain gated until connected."
         ),
     }
 
