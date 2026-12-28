@@ -547,14 +547,21 @@ def approval(
     x_studio_token: str | None = Header(default=None),
 ):
     authorize(x_studio_token)
-    if body.approved and os.getenv("ALLOW_BILLABLE_AI", "false").strip().lower() not in {"1", "true", "yes"}:
-        raise HTTPException(
-            503,
-            "External AI calls are disabled to prevent charges. "
-            "No specialist work was started.",
-        )
     status = "approved" if body.approved else "rejected"
     with connect() as connection:
+        current = connection.execute(
+            "SELECT status FROM jobs WHERE id=?", (job_id,)
+        ).fetchone()
+        if not current:
+            raise HTTPException(404, "Job not found")
+        if current["status"] != "awaiting_approval":
+            raise HTTPException(409, "Job is not awaiting approval")
+        if body.approved and os.getenv("ALLOW_BILLABLE_AI", "false").strip().lower() not in {"1", "true", "yes"}:
+            raise HTTPException(
+                503,
+                "External AI calls are disabled to prevent charges. "
+                "No specialist work was started.",
+            )
         changed = connection.execute(
             "UPDATE jobs SET status=?,approved=?,updated_at=? "
             "WHERE id=? AND status='awaiting_approval'",
