@@ -269,7 +269,14 @@ def process_claimed_job(job_id: str, plan: dict[str, Any] | None) -> None:
 
     logger = logging.getLogger("studio_boss.worker")
     try:
-        result = asyncio.run(execute_plan(plan or {}))
+        if (
+            not isinstance(plan, dict)
+            or not isinstance(plan.get("deliverables"), list)
+            or not 1 <= len(plan["deliverables"]) <= 8
+            or any(not isinstance(item, dict) for item in plan["deliverables"])
+        ):
+            raise RuntimeError("Claimed job contains an invalid or missing production plan.")
+        result = asyncio.run(execute_plan(plan))
     except Exception as exc:
         try:
             with connect() as connection:
