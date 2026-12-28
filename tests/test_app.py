@@ -842,5 +842,6 @@ def test_artifact_pack_rejects_unknown_job(client):
 def test_dashboard_offers_download_for_completed_work(client):
     response = client.get("/")
     assert response.status_code == 200
+    assert "Download production pack (.zip)" in response.text
     assert "data-download" in response.text
     assert "downloadPack" in response.text
