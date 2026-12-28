@@ -786,3 +786,61 @@ def test_health_returns_success_when_database_and_worker_are_healthy(client):
     response = client.get("/health")
     assert response.status_code == 200
     assert response.json()["ok"] is True
+
+
+def test_artifact_pack_requires_auth_and_completed_job(client):
+    created = create_job(client).json()
+    job_id = created["id"]
+    assert client.get(f"/jobs/{job_id}/artifacts.zip").status_code == 401
+    response = client.get(f"/jobs/{job_id}/artifacts.zip", headers=HEADERS)
+    assert response.status_code == 409
+    assert "only after specialist work has finished" in response.json()["detail"]
+
+
+def test_artifact_pack_contains_brief_plan_deliverables_and_acceptance_checklist(client, monkeypatch):
+    import io
+    import zipfile
+
+    async def fake_execution(plan):
+        return {
+            "deliverables": [{
+                "deliverable": "Prototype / unsafe name",
+                "discipline": "game design",
+                "status": "completed",
+                "work_package": "Create the core loop and test it.",
+            }],
+            "failed_count": 0,
+        }
+    monkeypatch.setattr(main, "execute_plan", fake_execution)
+    created = create_job(client).json()
+    job_id = created["id"]
+    approved = client.post(f"/jobs/{job_id}/approval", headers=HEADERS, json={"approved": True})
+    assert approved.status_code == 200
+    claimed = main.claim_next_job()
+    assert claimed is not None
+    main.process_claimed_job(*claimed)
+
+    response = client.get(f"/jobs/{job_id}/artifacts.zip", headers=HEADERS)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        names = archive.namelist()
+        assert "brief.md" in names
+        assert "production-plan.json" in names
+        assert "acceptance-checklist.md" in names
+        assert "deliverables/01-Prototype-unsafe-name.md" in names
+        assert "Create the core loop and test it." in archive.read(
+            "deliverables/01-Prototype-unsafe-name.md"
+        ).decode()
+
+
+def test_artifact_pack_rejects_unknown_job(client):
+    response = client.get("/jobs/missing/artifacts.zip", headers=HEADERS)
+    assert response.status_code == 404
+
+
+def test_dashboard_offers_download_for_completed_work(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "data-download" in response.text
+    assert "downloadPack" in response.text
