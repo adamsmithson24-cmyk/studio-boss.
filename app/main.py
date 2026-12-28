@@ -182,7 +182,72 @@ STOP = threading.Event()
 worker_thread = None
 
 
+
+def billing_enabled() -> bool:
+    return os.getenv("ALLOW_BILLABLE_AI", "false").strip().lower() in {"1", "true", "yes"}
+
+
+def make_local_plan(instruction: str) -> dict[str, Any]:
+    """Create a deterministic plan without external model calls."""
+    return {
+        "summary": "Offline production plan generated from your brief. Fixed templates are used, not an AI model.",
+        "planning_mode": "offline_rule_based",
+        "deliverables": [
+            {"name": "Production specification", "discipline": "production",
+             "task": f"Translate this brief into a bounded specification: {instruction}",
+             "acceptance_criteria": ["The requested outcome is restated clearly.", "Scope and exclusions are explicit; unknowns are marked as assumptions.", "Supplied platform and user constraints are recorded."]},
+            {"name": "Implementation work package", "discipline": "implementation",
+             "task": f"Prepare an actionable implementation breakdown for: {instruction}",
+             "acceptance_criteria": ["Work is divided into small, ordered tasks.", "Inputs, dependencies and expected outputs are listed.", "No unverified implementation or tool execution is claimed."]},
+            {"name": "Quality and release plan", "discipline": "quality assurance",
+             "task": f"Define how to verify and hand off the requested outcome: {instruction}",
+             "acceptance_criteria": ["Acceptance checks are testable.", "Important failure cases and risks are recorded.", "A human review and release checklist is included."]},
+        ],
+        "dependencies": [],
+        "risks": ["Offline mode is deterministic and cannot infer unstated requirements like a language model.",
+                  "Generated work packages are planning documents, not completed application code or media assets."],
+        "needs_user_approval": True,
+    }
+
+
+def execute_local_plan(plan: dict[str, Any]) -> dict[str, Any]:
+    """Produce handoff documents locally, with no network or model usage."""
+    results = []
+    for item in plan.get("deliverables", []):
+        steps = [
+            "Confirm the brief and resolve assumptions before implementation.",
+            "Complete the task in order and record decisions.",
+            "Check each acceptance criterion and attach evidence.",
+            "Record blockers rather than silently treating incomplete work as done.",
+        ]
+        document = [
+            f"WORK PACKAGE: {item.get('name', 'Deliverable')}",
+            f"DISCIPLINE: {item.get('discipline', 'General')}", "",
+            "TASK", str(item.get("task", "")), "",
+            "EXECUTION CHECKLIST",
+            *[f"{index}. {step}" for index, step in enumerate(steps, 1)], "",
+            "ACCEPTANCE CRITERIA",
+            *[f"- [ ] {criterion}" for criterion in item.get("acceptance_criteria", [])], "",
+            "HANDOFF",
+            "Locally generated planning document. No external AI, code execution, or production tool was used.",
+        ]
+        results.append({
+            "deliverable": item.get("name", "Untitled"),
+            "discipline": item.get("discipline", "general"),
+            "status": "completed",
+            "work_package": "\n".join(document),
+            "generated_by": "local_template",
+        })
+    return {
+        "deliverables": results, "execution_mode": "offline_local_templates",
+        "parallel_limit": 1, "failed_count": 0,
+        "note": "Completed locally without external API requests. Outputs are planning and handoff documents, not finished software or media assets.",
+    }
+
+
 async def make_plan(instruction: str) -> dict[str, Any]:
+    if not billing_enabled():
+        return make_local_plan(instruction)
     system = (
         "You are the production director for a multi-discipline AI studio. "
         "Convert the user's natural-language request into a practical, testable "
@@ -230,6 +295,8 @@ async def make_plan(instruction: str) -> dict[str, Any]:
 
 
 async def execute_plan(plan: dict[str, Any]) -> dict[str, Any]:
+    if not billing_enabled():
+        return execute_local_plan(plan)
     semaphore = asyncio.Semaphore(3)
 
     async def run_specialist(item):
@@ -467,7 +534,7 @@ async function submitJob(){
   const r=await api('/jobs',{method:'POST',body:JSON.stringify({instruction})});
   const j=await r.json().catch(()=>({detail:'The server returned an unreadable response.'}));
   if(!r.ok) throw new Error(j.detail||'Request failed ('+r.status+').');
-  message.textContent='Plan created. Review it below, then approve the work packages.';
+  message.textContent=j.plan.planning_mode==='offline_rule_based'?'Offline plan created at no API cost. Review it below, then approve the local handoff documents.':'AI plan created. Review it below, then approve the work packages.';
   instructionInput.value='';await load();
  }catch(e){message.textContent='Boss request failed: '+(e.message||'Unknown error');}
  finally{askButton.disabled=false;askButton.textContent='Ask the Boss';}
@@ -477,7 +544,7 @@ async function approve(id,approved){
   const r=await api('/jobs/'+id+'/approval',{method:'POST',body:JSON.stringify({approved})});
   const j=await r.json().catch(()=>({detail:'Unreadable server response'}));
   if(!r.ok) throw new Error(j.detail||'Request failed ('+r.status+').');
-  message.textContent=approved?'Work packages approved. The specialists are starting.':'Plan rejected.';
+  message.textContent=approved?'Approved. Studio Boss is preparing the work packages.':'Plan rejected.';
   await load();
  }catch(e){message.textContent='Approval failed: '+e.message;}
 }
@@ -540,7 +607,7 @@ async def create_job(
                 timestamp,
             ),
         )
-    return {"id": job_id, "status": "awaiting_approval", "plan": plan}
+    return {"id": job_id, "status": "awaiting_approval", "plan": plan, "planning_mode": plan.get("planning_mode", "provider_ai")}
 
 
 @app.get("/jobs")
@@ -581,12 +648,6 @@ def approval(
             raise HTTPException(404, "Job not found")
         if current["status"] != "awaiting_approval":
             raise HTTPException(409, "Job is not awaiting approval")
-        if body.approved and os.getenv("ALLOW_BILLABLE_AI", "false").strip().lower() not in {"1", "true", "yes"}:
-            raise HTTPException(
-                503,
-                "External AI calls are disabled to prevent charges. "
-                "No specialist work was started.",
-            )
         changed = connection.execute(
             "UPDATE jobs SET status=?,approved=?,updated_at=? "
             "WHERE id=? AND status='awaiting_approval'",
