@@ -919,3 +919,27 @@ def test_artifact_pack_includes_generated_web_starter_files(client, monkeypatch)
     with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
         assert archive.read("project/index.html").decode() == "<h1>Starter</h1>"
         assert archive.read("project/app.js").decode() == "console.log('ready')"
+
+
+def test_task_tracker_brief_generates_functional_browser_app():
+    result = main.execute_local_plan(main.make_local_plan("Build a task tracker web app"))
+    files = {item["path"]: item["content"] for item in result["project_files"]}
+    assert set(files) == {"index.html", "styles.css", "app.js", "README.md"}
+    js = files["app.js"]
+    for feature in ("localStorage", "addEventListener", "filter", "task.done", "tasks.filter"):
+        assert feature in js
+    assert "textContent=task.title" in js
+    assert "innerHTML" not in js
+    assert "not synchronised across devices" in files["README.md"]
+
+
+def test_generic_web_brief_does_not_claim_task_tracker_implementation():
+    result = main.execute_local_plan(main.make_local_plan("Build a website for my bakery"))
+    assert result["project_files"] == []
+
+
+def test_task_tracker_brief_is_escaped_in_generated_html():
+    result = main.execute_local_plan(main.make_local_plan("Build a task tracker for <script>alert(1)</script>"))
+    html = next(item["content"] for item in result["project_files"] if item["path"] == "index.html")
+    assert "&lt;script&gt;" in html
+    assert "<script>alert(1)</script>" not in html
