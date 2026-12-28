@@ -10,7 +10,6 @@ from playwright.sync_api import sync_playwright
 from app.main import make_web_starter
 
 
-@pytest.mark.browser
 def test_generated_taskboard_in_real_chromium(tmp_path):
     files = make_web_starter("Build a task tracker web app")
     assert files, "The supported task-tracker brief must generate a project"
