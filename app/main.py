@@ -856,12 +856,14 @@ async function load(){
    const offline=j.result&&j.result.execution_mode==='offline_local_templates';
    const outputSummary=offline?'<p class="muted">'+esc(j.result.execution_summary||j.result.note||'Offline output prepared.')+'</p>':'';
    const outputList=j.result&&Array.isArray(j.result.deliverables)
-    ? '<ul>'+j.result.deliverables.map(d=>'<li><b>'+esc(d.deliverable||'Output')+'</b> — '+esc(d.status||'unknown')+'</li>').join('')+'</ul>' : '';
+    ? '<ul>'+j.result.deliverables.map(d=>'<li><b>'+esc(d.specialist_role||d.discipline||'Specialist')+'</b>: '+esc(d.deliverable||'Output')+' — '+esc(d.status||'unknown')+(d.depends_on&&d.depends_on.length?' <span class="muted">(after '+esc(d.depends_on.join(', '))+')</span>':'')+(d.blocked_by&&d.blocked_by.length?' <span class="muted">(blocked by '+esc(d.blocked_by.join(', '))+')</span>':'')+'</li>').join('')+'</ul>' : '';
+   const graph=j.result&&j.result.workflow
+    ? '<p class="muted">Workflow order: '+esc((j.result.workflow.layers||[]).map((layer,i)=>'Stage '+(i+1)+': '+layer.join(', ')).join(' → '))+'</p>' : '';
    const qa=j.result&&j.result.qa_report
     ? '<p class="muted">Static QA: '+esc(j.result.qa_report.status)+' ('+esc(String((j.result.qa_report.checks||[]).filter(c=>c.passed).length))+'/'+esc(String((j.result.qa_report.checks||[]).length))+' checks passed). Browser testing not included.</p>' : '';
    return '<div class="job"><b>'+esc(j.status.toUpperCase())+'</b> · '+esc(j.id.slice(0,8))+'<p>'+esc(j.prompt)+'</p>'+
     (j.plan?'<details><summary>Approved production plan</summary><pre>'+esc(JSON.stringify(j.plan,null,2))+'</pre></details>':'')+
-    outputSummary+outputList+qa+
+    outputSummary+graph+outputList+qa+
     (j.result?'<details><summary>Technical result data</summary><pre>'+esc(JSON.stringify(j.result,null,2))+'</pre></details>':'')+
     (j.error?'<pre>'+esc(j.error)+'</pre>':'')+controls+'</div>';
   }).join('')||'<p class="muted">No jobs yet.</p>';
@@ -990,6 +992,8 @@ def download_artifacts(job_id: str, x_studio_token: str | None = Header(default=
         archive.writestr("brief.md", "# Original brief\\n\\n" + row["prompt"])
         archive.writestr("production-plan.json", json.dumps(plan, indent=2, ensure_ascii=False))
         archive.writestr("specialist-results.json", json.dumps(result, indent=2, ensure_ascii=False))
+        if isinstance(result.get("workflow"), dict):
+            archive.writestr("workflow.json", json.dumps(result["workflow"], indent=2, ensure_ascii=False))
         if isinstance(result.get("qa_report"), dict):
             archive.writestr("qa-report.json", json.dumps(result["qa_report"], indent=2, ensure_ascii=False))
         checklist = ["# Handoff and acceptance checklist", ""]
@@ -1014,6 +1018,9 @@ def download_artifacts(job_id: str, x_studio_token: str | None = Header(default=
                 f"# {item.get('deliverable', 'Deliverable')}",
                 "",
                 f"**Discipline:** {item.get('discipline', 'General')}",
+                f"**Specialist role:** {item.get('specialist_role', 'Not specified')}",
+                f"**Work package ID:** {item.get('work_package_id', 'Not specified')}",
+                f"**Dependencies:** {', '.join(item.get('depends_on', [])) or 'None'}",
                 f"**Status:** {item.get('status', 'unknown')}",
                 "",
             ]
