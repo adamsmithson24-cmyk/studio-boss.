@@ -377,18 +377,36 @@ def execute_local_plan(plan: dict[str, Any]) -> dict[str, Any]:
         results.append({
             "deliverable": item.get("name", "Untitled"),
             "discipline": item.get("discipline", "general"),
-            "status": "completed",
+            "status": "prepared",
             "work_package": "\n".join(document),
             "generated_by": "local_template",
         })
     project_files = make_web_starter(str(plan.get("original_brief", "")))
     qa_report = qa_generated_project(project_files) if project_files else None
+    if project_files:
+        results.append({
+            "deliverable": "Taskboard browser application",
+            "discipline": "development",
+            "status": "generated",
+            "generated_by": "local_template",
+            "work_package": "Created a dependency-free task tracker with add, complete, delete, filtering and browser-local persistence.",
+        })
+        execution_summary = (
+            "Generated a working task-tracker application and ran "
+            + str(len(qa_report["checks"])) + " static source checks. "
+            "These checks do not replace real-browser or user-acceptance testing."
+        )
+    else:
+        execution_summary = (
+            "Prepared planning handoffs only. No finished application, document or media "
+            "deliverable was generated for this brief in offline mode."
+        )
     return {
         "deliverables": results, "project_files": project_files or [],
-        "qa_report": qa_report,
+        "qa_report": qa_report, "execution_summary": execution_summary,
         "execution_mode": "offline_local_templates",
         "parallel_limit": 1, "failed_count": 0,
-        "note": "Completed locally without external API requests. Matching task-tracker briefs receive a working browser app. Other briefs receive planning documents only.",
+        "note": "No external AI or production tools were used. Only explicitly supported task-tracker briefs generate an application; other briefs receive planning handoffs only.",
     }
 
 
@@ -714,9 +732,16 @@ async function load(){
    const controls=j.status==='awaiting_approval'
     ? '<button type="button" data-approve="'+esc(j.id)+'">Approve work packages</button> <button type="button" data-reject="'+esc(j.id)+'">Reject</button>'
     : (j.result ? '<button type="button" data-download="'+esc(j.id)+'">Download production pack (.zip)</button>' : '');
+   const offline=j.result&&j.result.execution_mode==='offline_local_templates';
+   const outputSummary=offline?'<p class="muted">'+esc(j.result.execution_summary||j.result.note||'Offline output prepared.')+'</p>':'';
+   const outputList=j.result&&Array.isArray(j.result.deliverables)
+    ? '<ul>'+j.result.deliverables.map(d=>'<li><b>'+esc(d.deliverable||'Output')+'</b> — '+esc(d.status||'unknown')+'</li>').join('')+'</ul>' : '';
+   const qa=j.result&&j.result.qa_report
+    ? '<p class="muted">Static QA: '+esc(j.result.qa_report.status)+' ('+esc(String((j.result.qa_report.checks||[]).filter(c=>c.passed).length))+'/'+esc(String((j.result.qa_report.checks||[]).length))+' checks passed). Browser testing not included.</p>' : '';
    return '<div class="job"><b>'+esc(j.status.toUpperCase())+'</b> · '+esc(j.id.slice(0,8))+'<p>'+esc(j.prompt)+'</p>'+
-    (j.plan?'<pre>'+esc(JSON.stringify(j.plan,null,2))+'</pre>':'')+
-    (j.result?'<pre>'+esc(JSON.stringify(j.result,null,2))+'</pre>':'')+
+    (j.plan?'<details><summary>Approved production plan</summary><pre>'+esc(JSON.stringify(j.plan,null,2))+'</pre></details>':'')+
+    outputSummary+outputList+qa+
+    (j.result?'<details><summary>Technical result data</summary><pre>'+esc(JSON.stringify(j.result,null,2))+'</pre></details>':'')+
     (j.error?'<pre>'+esc(j.error)+'</pre>':'')+controls+'</div>';
   }).join('')||'<p class="muted">No jobs yet.</p>';
   jobs.querySelectorAll('[data-approve]').forEach(button=>button.addEventListener('click',()=>approve(button.dataset.approve,true)));
