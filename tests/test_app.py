@@ -950,7 +950,7 @@ def test_business_landing_page_brief_generates_editable_static_site():
     assert set(files) == {"index.html", "styles.css", "README.md"}
     assert "Replace this placeholder" in files["index.html"]
     assert "hello@example.com" in files["index.html"]
-    assert "business landing-page starter" in files["README.md"]
+    assert "Business landing page starter" in files["README.md"]
     assert result["qa_report"]["status"] == "passed"
     assert result["qa_report"]["scope"] == "static_source_checks_only"
 
