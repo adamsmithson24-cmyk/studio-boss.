@@ -198,7 +198,7 @@ def test_process_claimed_job_marks_partial_results_completed_with_errors(client,
     monkeypatch.setattr(main, "execute_plan", partial)
     insert_running_job()
 
-    main.process_claimed_job("worker-test", {"deliverables": [{"name": "Prototype", "discipline": "design", "task": "Build it", "acceptance_criteria": ["Works"]}]})
+    main.process_claimed_job("worker-test", {"summary": "Test plan", "deliverables": [{"name": "Prototype", "discipline": "design", "task": "Build it", "acceptance_criteria": ["Works"]}], "dependencies": [], "risks": [], "needs_user_approval": True})
 
     with sqlite3.connect(main.DB) as connection:
         row = connection.execute(
@@ -219,7 +219,7 @@ def test_process_claimed_job_rejects_missing_or_invalid_stored_plan(client):
             "SELECT status,error,result FROM jobs WHERE id='worker-test'"
         ).fetchone()
     assert row[0] == "failed"
-    assert "Plan" in row[1]
+    assert "Plan must be an object" in row[1]
     assert row[2] is None
 
 
@@ -272,7 +272,7 @@ def test_process_claimed_job_persists_success(client, monkeypatch):
     monkeypatch.setattr(main, "execute_plan", succeed)
     insert_running_job()
 
-    main.process_claimed_job("worker-test", {"deliverables": [{"name": "Prototype", "discipline": "design", "task": "Build it", "acceptance_criteria": ["Works"]}]})
+    main.process_claimed_job("worker-test", {"summary": "Test plan", "deliverables": [{"name": "Prototype", "discipline": "design", "task": "Build it", "acceptance_criteria": ["Works"]}], "dependencies": [], "risks": [], "needs_user_approval": True})
 
     with sqlite3.connect(main.DB) as connection:
         row = connection.execute(
@@ -289,7 +289,7 @@ def test_process_claimed_job_persists_sanitised_failure(client, monkeypatch):
     monkeypatch.setattr(main, "execute_plan", fail)
     insert_running_job()
 
-    main.process_claimed_job("worker-test", {"deliverables": [{"name": "Prototype", "discipline": "design", "task": "Build it", "acceptance_criteria": ["Works"]}]})
+    main.process_claimed_job("worker-test", {"summary": "Test plan", "deliverables": [{"name": "Prototype", "discipline": "design", "task": "Build it", "acceptance_criteria": ["Works"]}], "dependencies": [], "risks": [], "needs_user_approval": True})
 
     with sqlite3.connect(main.DB) as connection:
         row = connection.execute(
