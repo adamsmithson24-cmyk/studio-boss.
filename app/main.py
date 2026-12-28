@@ -105,7 +105,7 @@ class JobIn(BaseModel):
 
 
 class ApprovalIn(BaseModel):
-    approved: bool
+    approved: bool = Field(strict=True)
 
 
 class Provider:
