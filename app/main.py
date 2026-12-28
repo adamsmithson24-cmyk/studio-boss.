@@ -384,7 +384,7 @@ async def security_headers(request: Request, call_next):
     response.headers["Cache-Control"] = "no-store"
     if request.url.path == "/":
         response.headers["Content-Security-Policy"] = (
-            "default-src 'none'; script-src 'nonce-{csp_nonce}'; "
+            f"default-src 'none'; script-src 'nonce-{csp_nonce}'; "
             "style-src 'unsafe-inline'; connect-src 'self'; "
             "img-src 'self' data:; base-uri 'none'; "
             "frame-ancestors 'none'; form-action 'none'"
