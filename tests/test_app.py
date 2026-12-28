@@ -422,6 +422,12 @@ def test_full_job_lifecycle_without_external_provider_calls(client, monkeypatch)
     assert completed.json()["result"]["deliverables"][0]["work_package"] == "Mocked output"
 
 
+def test_dashboard_loads_jobs_when_access_token_changes(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "tokenInput.addEventListener('change',load)" in response.text
+
+
 def test_dashboard_uses_session_storage_not_local_storage(client):
     response = client.get("/")
     assert response.status_code == 200
