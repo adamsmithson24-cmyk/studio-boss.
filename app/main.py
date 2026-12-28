@@ -416,6 +416,8 @@ def health():
             connection.execute("SELECT 1").fetchone()
     except sqlite3.Error:
         raise HTTPException(503, "Studio database is unavailable.") from None
+    if worker_thread is None or not worker_thread.is_alive():
+        raise HTTPException(503, "Studio background worker is unavailable.")
     return {"ok": True, "service": "studio-boss", "version": "0.1.0"}
 
 
