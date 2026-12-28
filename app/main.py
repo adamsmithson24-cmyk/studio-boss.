@@ -65,6 +65,39 @@ def safe_json(value):
         return None
 
 
+def validate_stored_plan(plan: Any) -> dict[str, Any]:
+    """Validate persisted plan data before handing it to specialist workers."""
+    if not isinstance(plan, dict):
+        raise ValueError("Plan must be an object")
+    summary = plan.get("summary")
+    if not isinstance(summary, str) or not summary.strip() or len(summary) > 2000:
+        raise ValueError("Plan summary is invalid")
+    deliverables = plan.get("deliverables")
+    if not isinstance(deliverables, list) or not 1 <= len(deliverables) <= 8:
+        raise ValueError("Plan must contain between 1 and 8 deliverables")
+    for index, item in enumerate(deliverables):
+        if not isinstance(item, dict):
+            raise ValueError(f"Deliverable {index + 1} must be an object")
+        for field in ("name", "discipline", "task"):
+            value = item.get(field)
+            if not isinstance(value, str) or not value.strip() or len(value) > 2000:
+                raise ValueError(f"Deliverable {index + 1} has an invalid {field}")
+        criteria = item.get("acceptance_criteria")
+        if not isinstance(criteria, list) or not 1 <= len(criteria) <= 12:
+            raise ValueError(f"Deliverable {index + 1} has invalid acceptance criteria")
+        if any(not isinstance(value, str) or not value.strip() or len(value) > 1000 for value in criteria):
+            raise ValueError(f"Deliverable {index + 1} has invalid acceptance criteria")
+    for field in ("dependencies", "risks"):
+        values = plan.get(field)
+        if not isinstance(values, list) or len(values) > 20:
+            raise ValueError(f"Plan {field} must be an array of at most 20 strings")
+        if any(not isinstance(value, str) or len(value) > 1000 for value in values):
+            raise ValueError(f"Plan {field} contains an invalid entry")
+    if not isinstance(plan.get("needs_user_approval"), bool):
+        raise ValueError("Plan needs_user_approval must be a boolean")
+    return plan
+
+
 class JobIn(BaseModel):
     instruction: str = Field(min_length=3, max_length=12000)
 
@@ -269,13 +302,7 @@ def process_claimed_job(job_id: str, plan: dict[str, Any] | None) -> None:
 
     logger = logging.getLogger("studio_boss.worker")
     try:
-        if (
-            not isinstance(plan, dict)
-            or not isinstance(plan.get("deliverables"), list)
-            or not 1 <= len(plan["deliverables"]) <= 8
-            or any(not isinstance(item, dict) for item in plan["deliverables"])
-        ):
-            raise RuntimeError("Claimed job contains an invalid or missing production plan.")
+        plan = validate_stored_plan(plan)
         result = asyncio.run(execute_plan(plan))
     except Exception as exc:
         try:
