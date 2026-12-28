@@ -12,7 +12,7 @@ With \`ALLOW_BILLABLE_AI=false\` (the default), Studio Boss makes no external mo
 - an editable static business landing page for explicitly supported landing-page/business-website briefs;
 - a ZIP handoff containing the brief, plan, specialist documents, generated project files, QA report and acceptance checklist.
 
-This mode is deliberately bounded: it is not an AI model or general-purpose code generator. It creates two specific website templates, not arbitrary applications, games, images, video, audio or 3D assets. The templates are generated locally at no API cost. Static source checks are included; real-browser acceptance checks run separately in GitHub Actions.
+This mode is deliberately bounded: it is not an AI model or general-purpose code generator. It creates two specific website templates and an editable Markdown project brief, not arbitrary applications, games, images, video, audio or 3D assets. These outputs are generated locally at no API cost. Static source checks are included; real-browser acceptance checks run separately in GitHub Actions for the two website templates.
 
 
 ## Supervised specialist workflow engine
