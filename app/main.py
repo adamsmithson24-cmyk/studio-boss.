@@ -499,7 +499,7 @@ async function load(){
   jobs.innerHTML=data.map(j=>{
    const controls=j.status==='awaiting_approval'
     ? '<button type="button" data-approve="'+esc(j.id)+'">Approve work packages</button> <button type="button" data-reject="'+esc(j.id)+'">Reject</button>'
-    : '';
+    : (j.result ? '<button type="button" data-download="'+esc(j.id)+'">Download production pack (.zip)</button>' : '');
    return '<div class="job"><b>'+esc(j.status.toUpperCase())+'</b> · '+esc(j.id.slice(0,8))+'<p>'+esc(j.prompt)+'</p>'+
     (j.plan?'<pre>'+esc(JSON.stringify(j.plan,null,2))+'</pre>':'')+
     (j.result?'<pre>'+esc(JSON.stringify(j.result,null,2))+'</pre>':'')+
