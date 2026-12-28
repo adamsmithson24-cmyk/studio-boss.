@@ -1,6 +1,6 @@
 # Studio Boss — supervised production workspace
 
-Studio Boss turns a plain-language brief into a reviewed production plan, waits for human approval, prepares specialist work packages, and exports a downloadable handoff pack.
+Studio Boss turns a plain-language brief into a reviewed production plan, waits for human approval, orchestrates specialist work packages through a validated dependency graph, and exports a downloadable handoff pack.
 
 ## Free offline mode (default)
 
@@ -11,6 +11,19 @@ With \`ALLOW_BILLABLE_AI=false\` (the default), Studio Boss makes no external mo
 - a ZIP handoff containing the brief, plan, specialist documents and acceptance checklist.
 
 This mode is deliberately transparent: it is not an AI model and does not create finished application code, images, video, audio or 3D assets. It creates structured planning and handoff documents at no API cost.
+
+
+## Supervised specialist workflow engine
+
+Each planned deliverable has a stable work-package ID, a specialist role and an explicit depends_on list. The workflow engine validates IDs and references, rejects self-dependencies and cycles, and builds deterministic execution layers.
+
+- Specialists in the same layer can run concurrently (maximum three in provider mode).
+- A later layer starts only after its prerequisites have completed.
+- Failed prerequisites block dependent work; independent work can still complete.
+- Results retain the work-package ID, role, dependencies and status (completed, failed or blocked).
+- The dashboard shows the stage order and each specialist's outcome. The ZIP includes workflow.json and per-specialist metadata.
+
+In free offline mode, the same graph is validated and used to order the prepared handoff documents. These are planning handoffs, not completed specialist production. In provider mode, roles are separate prompts to the configured provider; they are supervised work-package calls, not independent autonomous agents. External production tools, arbitrary code execution and media generation are not connected.
 
 ## Optional provider-powered mode
 
