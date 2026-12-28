@@ -165,6 +165,50 @@ def insert_running_job():
         )
 
 
+def test_execute_plan_preserves_success_when_one_specialist_fails(monkeypatch):
+    async def specialist(_system, user):
+        item = json.loads(user)
+        if item["name"] == "Broken":
+            raise RuntimeError("specialist unavailable")
+        return "Completed work package"
+    monkeypatch.setattr(main.provider, "ask", specialist)
+    plan = {"deliverables": [
+        {"name": "Working", "discipline": "design"},
+        {"name": "Broken", "discipline": "engineering"},
+    ]}
+
+    result = __import__("asyncio").run(main.execute_plan(plan))
+
+    assert result["failed_count"] == 1
+    assert result["deliverables"][0]["status"] == "completed"
+    assert result["deliverables"][0]["work_package"] == "Completed work package"
+    assert result["deliverables"][1]["status"] == "failed"
+    assert result["deliverables"][1]["error"] == "specialist unavailable"
+
+
+def test_process_claimed_job_marks_partial_results_completed_with_errors(client, monkeypatch):
+    async def partial(_plan):
+        return {
+            "deliverables": [
+                {"deliverable": "Working", "status": "completed"},
+                {"deliverable": "Broken", "status": "failed", "error": "unavailable"},
+            ],
+            "failed_count": 1,
+        }
+    monkeypatch.setattr(main, "execute_plan", partial)
+    insert_running_job()
+
+    main.process_claimed_job("worker-test", {"deliverables": []})
+
+    with sqlite3.connect(main.DB) as connection:
+        row = connection.execute(
+            "SELECT status,result FROM jobs WHERE id='worker-test'"
+        ).fetchone()
+    assert row[0] == "completed_with_errors"
+    assert json.loads(row[1])["deliverables"][0]["status"] == "completed"
+    assert json.loads(row[1])["deliverables"][1]["status"] == "failed"
+
+
 def test_process_claimed_job_persists_success(client, monkeypatch):
     async def succeed(_plan):
         return {"deliverables": [{"deliverable": "Prototype"}]}
