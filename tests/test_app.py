@@ -1008,3 +1008,69 @@ def test_dashboard_explains_offline_execution_and_static_qa_scope(client):
     assert "Static QA:" in response.text
     assert "Browser testing not included." in response.text
     assert "Technical result data" in response.text
+
+
+def test_local_plan_has_explicit_specialist_roles_and_dependency_chain():
+    plan = main.make_local_plan("Make a game")
+    layers = main.workflow_layers(plan)
+    assert [[item["id"] for item in layer] for layer in layers] == [
+        ["production-spec"], ["implementation-plan"], ["quality-plan"]
+    ]
+    result = main.execute_local_plan(plan)
+    assert [item["work_package_id"] for item in result["deliverables"][:3]] == [
+        "production-spec", "implementation-plan", "quality-plan"
+    ]
+    assert result["deliverables"][1]["depends_on"] == ["production-spec"]
+    assert result["deliverables"][2]["specialist_role"] == "quality-and-release"
+
+
+def test_workflow_graph_rejects_unknown_dependency_and_cycle():
+    unknown = {
+        "deliverables": [
+            {"id": "a", "role": "producer", "depends_on": ["missing"]},
+        ]
+    }
+    with pytest.raises(ValueError, match="Unknown dependency"):
+        main.workflow_layers(unknown)
+    cyclic = {
+        "deliverables": [
+            {"id": "a", "role": "producer", "depends_on": ["b"]},
+            {"id": "b", "role": "builder", "depends_on": ["a"]},
+        ]
+    }
+    with pytest.raises(ValueError, match="cycle"):
+        main.workflow_layers(cyclic)
+
+
+def test_dependency_failure_blocks_downstream_specialist_but_not_independent_work(monkeypatch):
+    monkeypatch.setenv("ALLOW_BILLABLE_AI", "true")
+    calls = []
+    async def specialist(_system, user):
+        payload = json.loads(user)
+        item = payload["assignment"]
+        calls.append(item["id"])
+        if item["id"] == "design":
+            raise RuntimeError("design failed")
+        return "done: " + item["id"]
+    monkeypatch.setattr(main.provider, "ask", specialist)
+    plan = {
+        "summary": "Dependency test",
+        "deliverables": [
+            {"id": "design", "role": "designer", "name": "Design", "discipline": "design",
+             "task": "Design", "acceptance_criteria": ["Ready"], "depends_on": []},
+            {"id": "build", "role": "builder", "name": "Build", "discipline": "engineering",
+             "task": "Build", "acceptance_criteria": ["Built"], "depends_on": ["design"]},
+            {"id": "docs", "role": "writer", "name": "Docs", "discipline": "writing",
+             "task": "Document", "acceptance_criteria": ["Written"], "depends_on": []},
+        ],
+        "dependencies": [], "risks": [], "needs_user_approval": True,
+    }
+    result = __import__("asyncio").run(main.execute_plan(plan))
+    by_id = {item["work_package_id"]: item for item in result["deliverables"]}
+    assert by_id["design"]["status"] == "failed"
+    assert by_id["build"]["status"] == "blocked"
+    assert by_id["build"]["blocked_by"] == ["design"]
+    assert by_id["docs"]["status"] == "completed"
+    assert set(calls) == {"design", "docs"}
+    assert result["failed_count"] == 1
+    assert result["blocked_count"] == 1
