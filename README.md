@@ -10,30 +10,45 @@ This is an MVP foundation, not yet the complete autonomous art/game/anime studio
 
 ```bash
 python -m venv .venv
-# Windows: .venv\\Scripts\\activate
+# Windows: .venv\Scripts\activate
 # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env  # Windows: copy .env.example .env
-# Add OPENAI_API_KEY or ANTHROPIC_API_KEY and a strong STUDIO_API_TOKEN to .env
-uvicorn app.main:app --reload
+# Windows: copy .env.example .env
+# macOS/Linux: cp .env.example .env
+# Edit .env and set a strong STUDIO_API_TOKEN.
+# Add a provider key only if you intend to use that provider.
+# ALLOW_BILLABLE_AI defaults to false. Model requests may incur API charges.
+uvicorn app.main:app --reload --env-file .env
 ```
 
-Open http://127.0.0.1:8000. Enter the Studio access token in the dashboard. API docs: `/docs`; health: `/health`.
+Open http://127.0.0.1:8000 and enter the Studio access token. API docs: `/docs`; health: `/health`.
+
+**Billing safety:** `ALLOW_BILLABLE_AI=false` prevents external model requests. To use the AI workflow, you must deliberately change it to `true` in your local `.env` file. This opts into potentially billable provider calls. Do not enable it unless you accept those charges.
 
 ## Docker
 
+Build the image:
+
 ```bash
 docker build -t studio-boss .
-docker run --rm -p 8000:8000 -e OPENAI_API_KEY=... -e STUDIO_API_TOKEN=... -v studio-data:/data studio-boss
 ```
+
+Run with a configured environment file:
+
+```bash
+docker run --rm -p 8000:8000 --env-file .env -v studio-data:/data studio-boss
+```
+
+The `.env` file is not copied into the image. Keep it private and never commit real credentials.
 
 ## Security and deployment
 
 - Never commit API keys. Use the hosting provider's secret manager.
 - Set a long random `STUDIO_API_TOKEN` for any public deployment.
+- Keep `ALLOW_BILLABLE_AI=false` until you explicitly approve provider usage and understand that API requests can incur charges.
 - SQLite is suitable for a single-instance MVP only when its data directory is persistent. Do not scale multiple worker replicas against this SQLite database.
 - Add managed Postgres and a durable queue before horizontal scaling.
-- Set provider spending limits. Human approval is required before specialist work packages run.
+- Human approval is required before specialist work packages run.
 
 ## Tests
 
