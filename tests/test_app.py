@@ -528,3 +528,63 @@ def test_dashboard_has_no_inline_event_handlers(client):
     response = client.get("/")
     assert "onchange=" not in response.text
     assert "onclick=" not in response.text
+
+
+def test_approval_after_job_is_running_returns_conflict(client):
+    job_id = create_job(client).json()["id"]
+    approved = client.post(
+        f"/jobs/{job_id}/approval", headers=HEADERS,
+        json={"approved": True},
+    )
+    assert approved.status_code == 200
+    claimed = main.claim_next_job()
+    assert claimed is not None and claimed[0] == job_id
+
+    replay = client.post(
+        f"/jobs/{job_id}/approval", headers=HEADERS,
+        json={"approved": False},
+    )
+    assert replay.status_code == 409
+
+
+def test_approval_of_unknown_job_returns_not_found(client):
+    response = client.post(
+        "/jobs/does-not-exist/approval", headers=HEADERS,
+        json={"approved": True},
+    )
+    assert response.status_code == 404
+
+
+def test_approval_requires_boolean_value(client):
+    job_id = create_job(client).json()["id"]
+    for payload in ({}, {"approved": "yes"}, {"approved": 1}):
+        response = client.post(
+            f"/jobs/{job_id}/approval", headers=HEADERS, json=payload
+        )
+        assert response.status_code == 422
+
+
+def test_wrong_token_cannot_read_or_change_job(client):
+    job_id = create_job(client).json()["id"]
+    wrong = {"X-Studio-Token": "not-the-token"}
+    assert client.get("/jobs", headers=wrong).status_code == 401
+    assert client.get(f"/jobs/{job_id}", headers=wrong).status_code == 401
+    assert client.post(
+        f"/jobs/{job_id}/approval", headers=wrong,
+        json={"approved": True},
+    ).status_code == 401
+
+
+def test_dashboard_escapes_all_dynamic_job_content(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    page = response.text
+    # The dashboard builds HTML from API data; every dynamic field must pass
+    # through esc() before being inserted into innerHTML.
+    assert "esc(j.status.toUpperCase())" in page
+    assert "esc(j.id.slice(0,8))" in page
+    assert "esc(j.prompt)" in page
+    assert "esc(JSON.stringify(j.plan,null,2))" in page
+    assert "esc(JSON.stringify(j.result,null,2))" in page
+    assert "esc(j.error)" in page
+    assert "function esc(s)" in page
