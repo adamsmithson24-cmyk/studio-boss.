@@ -235,6 +235,7 @@ def insert_running_job():
 
 
 def test_execute_plan_preserves_success_when_one_specialist_fails(monkeypatch):
+    monkeypatch.setenv("ALLOW_BILLABLE_AI", "true")
     async def specialist(_system, user):
         item = json.loads(user)
         if item["name"] == "Broken":
@@ -445,6 +446,7 @@ def test_security_headers_are_applied(client):
 
 
 def test_plan_rejects_more_than_eight_deliverables(monkeypatch):
+    monkeypatch.setenv("ALLOW_BILLABLE_AI", "true")
     async def oversized(_system, _user):
         return json.dumps({"deliverables": [{} for _ in range(9)]})
     monkeypatch.setattr(main.provider, "ask", oversized)
@@ -454,6 +456,7 @@ def test_plan_rejects_more_than_eight_deliverables(monkeypatch):
 
 
 def test_plan_rejects_non_object_deliverables(monkeypatch):
+    monkeypatch.setenv("ALLOW_BILLABLE_AI", "true")
     async def malformed(_system, _user):
         return json.dumps({"deliverables": ["not an object"]})
     monkeypatch.setattr(main.provider, "ask", malformed)
@@ -469,6 +472,7 @@ def test_plan_rejects_non_object_deliverables(monkeypatch):
     {"summary": "Plan", "deliverables": [{"name": "A", "discipline": "B", "task": "C", "acceptance_criteria": ["ok"]}], "dependencies": "none", "risks": [], "needs_user_approval": True},
 ])
 def test_plan_rejects_incomplete_or_malformed_structure(monkeypatch, plan):
+    monkeypatch.setenv("ALLOW_BILLABLE_AI", "true")
     async def malformed(_system, _user):
         return json.dumps(plan)
     monkeypatch.setattr(main.provider, "ask", malformed)
@@ -478,6 +482,7 @@ def test_plan_rejects_incomplete_or_malformed_structure(monkeypatch, plan):
 
 
 def test_plan_accepts_complete_bounded_structure(monkeypatch):
+    monkeypatch.setenv("ALLOW_BILLABLE_AI", "true")
     valid = {
         "summary": "A small playable prototype",
         "deliverables": [{
