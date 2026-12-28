@@ -26,4 +26,4 @@ jobs:
       - name: Install Chromium
         run: python -m playwright install --with-deps chromium
       - name: Run real-browser acceptance tests
-        run: python -m pytest -q tests/test_browser_e2e.py
+        run: python qa/run_browser_qa.py
