@@ -193,6 +193,7 @@ def make_local_plan(instruction: str) -> dict[str, Any]:
     return {
         "summary": "Offline production plan generated from your brief. Fixed templates are used, not an AI model.",
         "planning_mode": "offline_rule_based",
+        "original_brief": instruction,
         "deliverables": [
             {"name": "Production specification", "discipline": "production",
              "task": f"Translate this brief into a bounded specification: {instruction}",
@@ -296,9 +297,7 @@ def execute_local_plan(plan: dict[str, Any]) -> dict[str, Any]:
             "work_package": "\n".join(document),
             "generated_by": "local_template",
         })
-    project_files = make_web_starter(str(plan.get("summary", "")) + " " + " ".join(
-        str(item.get("task", "")) for item in plan.get("deliverables", [])
-    ))
+    project_files = make_web_starter(str(plan.get("original_brief", "")))
     return {
         "deliverables": results, "project_files": project_files or [],
         "execution_mode": "offline_local_templates",
