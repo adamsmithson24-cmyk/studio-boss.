@@ -12,6 +12,8 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "DATA", tmp_path)
     monkeypatch.setattr(main, "DB", tmp_path / "test.db")
     monkeypatch.setattr(main, "API_TOKEN", "test-token")
+    # Tests use mocked providers only; no external API calls are made.
+    monkeypatch.setenv("ALLOW_BILLABLE_AI", "true")
     monkeypatch.setattr(main, "make_plan", fake_plan)
     monkeypatch.setattr(main, "STOP", __import__("threading").Event())
     monkeypatch.setattr(main, "POLL_SECONDS", 60)
@@ -683,3 +685,33 @@ def test_full_lifecycle_runs_real_specialist_orchestration_with_mock_provider(cl
     assert result["deliverables"][0]["work_package"] == (
         "Mock specialist output for Prototype"
     )
+
+
+def test_approval_is_blocked_when_billable_ai_is_disabled(client, monkeypatch):
+    job_id = create_job(client).json()["id"]
+    monkeypatch.setenv("ALLOW_BILLABLE_AI", "false")
+
+    response = client.post(
+        f"/jobs/{job_id}/approval",
+        headers=HEADERS,
+        json={"approved": True},
+    )
+
+    assert response.status_code == 503
+    assert "disabled to prevent charges" in response.json()["detail"]
+    job = client.get(f"/jobs/{job_id}", headers=HEADERS).json()
+    assert job["status"] == "awaiting_approval"
+
+
+def test_rejection_remains_available_when_billable_ai_is_disabled(client, monkeypatch):
+    job_id = create_job(client).json()["id"]
+    monkeypatch.setenv("ALLOW_BILLABLE_AI", "false")
+
+    response = client.post(
+        f"/jobs/{job_id}/approval",
+        headers=HEADERS,
+        json={"approved": False},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "rejected"
