@@ -943,3 +943,44 @@ def test_task_tracker_brief_is_escaped_in_generated_html():
     html = next(item["content"] for item in result["project_files"] if item["path"] == "index.html")
     assert "&lt;script&gt;" in html
     assert "<script>alert(1)</script>" not in html
+
+
+def test_task_tracker_qa_report_passes_static_checks_and_states_limits():
+    result = main.execute_local_plan(main.make_local_plan("Build a task tracker web app"))
+    report = result["qa_report"]
+    assert report["status"] == "passed"
+    assert report["scope"] == "static_source_checks_only"
+    assert len(report["checks"]) == 7
+    assert all(item["passed"] for item in report["checks"])
+    assert any("No real browser" in item for item in report["not_tested"])
+
+
+def test_non_app_brief_has_no_fake_qa_report():
+    result = main.execute_local_plan(main.make_local_plan("Write a tabletop campaign setting"))
+    assert result["qa_report"] is None
+
+
+def test_artifact_pack_includes_qa_report(client, monkeypatch):
+    import io
+    import json
+    import zipfile
+
+    async def fake_execution(plan):
+        return {
+            "deliverables": [{"deliverable": "Taskboard", "discipline": "development",
+                              "status": "completed", "work_package": "Build it."}],
+            "project_files": [{"path": "index.html", "content": "<h1>Taskboard</h1>"}],
+            "qa_report": {"status": "passed", "scope": "static_source_checks_only", "checks": []},
+            "failed_count": 0,
+        }
+    monkeypatch.setattr(main, "execute_plan", fake_execution)
+    job_id = create_job(client, "Build a task tracker").json()["id"]
+    client.post(f"/jobs/{job_id}/approval", headers=HEADERS, json={"approved": True})
+    claimed = main.claim_next_job()
+    assert claimed is not None
+    main.process_claimed_job(*claimed)
+    response = client.get(f"/jobs/{job_id}/artifacts.zip", headers=HEADERS)
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        report = json.loads(archive.read("qa-report.json"))
+        assert report["status"] == "passed"
+        assert report["scope"] == "static_source_checks_only"
