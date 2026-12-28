@@ -33,13 +33,15 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS jobs (
 def connect():
     c = sqlite3.connect(DB, timeout=30)
     c.row_factory = sqlite3.Row
-    c.execute("PRAGMA journal_mode=WAL")
     c.execute("PRAGMA busy_timeout=30000")
     return c
 
 
 def init_db():
     with connect() as c:
+        # Journal mode is a database-level setting: configure it once at
+        # startup, not on every connection where it can contend with writers.
+        c.execute("PRAGMA journal_mode=WAL")
         c.execute(SCHEMA)
 
 
