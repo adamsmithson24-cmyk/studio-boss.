@@ -3,6 +3,9 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import io
+import re
+import zipfile
 import secrets
 import sqlite3
 import threading
@@ -14,7 +17,7 @@ from typing import Any
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 DATA = Path(os.getenv("STUDIO_DATA_DIR", "./data"))
@@ -478,6 +481,16 @@ async function approve(id,approved){
   await load();
  }catch(e){message.textContent='Approval failed: '+e.message;}
 }
+async function downloadPack(id){
+ try{
+  message.textContent='Preparing your production pack...';
+  const r=await api('/jobs/'+id+'/artifacts.zip');
+  if(!r.ok){const j=await r.json().catch(()=>({detail:'Download failed'}));throw new Error(j.detail||'Download failed ('+r.status+').');}
+  const blob=await r.blob();const url=URL.createObjectURL(blob);const link=document.createElement('a');
+  link.href=url;link.download='studio-boss-'+id.slice(0,8)+'.zip';document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);
+  message.textContent='Production pack downloaded.';
+ }catch(e){message.textContent='Download failed: '+e.message;}
+}
 async function load(){
  try{
   const r=await api('/jobs');
@@ -494,6 +507,7 @@ async function load(){
   }).join('')||'<p class="muted">No jobs yet.</p>';
   jobs.querySelectorAll('[data-approve]').forEach(button=>button.addEventListener('click',()=>approve(button.dataset.approve,true)));
   jobs.querySelectorAll('[data-reject]').forEach(button=>button.addEventListener('click',()=>approve(button.dataset.reject,false)));
+  jobs.querySelectorAll('[data-download]').forEach(button=>button.addEventListener('click',()=>downloadPack(button.dataset.download)));
  }catch(e){jobs.textContent='Dashboard connection error: '+e.message;}
 }
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
@@ -586,6 +600,78 @@ def approval(
                 raise HTTPException(404, "Job not found")
             raise HTTPException(409, "Job is not awaiting approval")
     return {"id": job_id, "status": status}
+
+
+def safe_filename(value: str, fallback: str) -> str:
+    """Create a portable filename from untrusted deliverable names."""
+    name = re.sub(r"[^A-Za-z0-9._-]+", "-", value.strip()).strip(".-_")
+    return (name[:70] or fallback)
+
+
+@app.get("/jobs/{job_id}/artifacts.zip")
+def download_artifacts(job_id: str, x_studio_token: str | None = Header(default=None)):
+    """Build a downloadable production handoff pack from a completed job."""
+    authorize(x_studio_token)
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT id,prompt,status,plan,result,error FROM jobs WHERE id=?",
+            (job_id,),
+        ).fetchone()
+    if not row:
+        raise HTTPException(404, "Job not found")
+    if row["status"] not in {"completed", "completed_with_errors"} or not row["result"]:
+        raise HTTPException(409, "Production pack is available only after specialist work has finished.")
+
+    plan = safe_json(row["plan"]) or {}
+    result = safe_json(row["result"]) or {}
+    deliverables = result.get("deliverables", [])
+    memory = io.BytesIO()
+    with zipfile.ZipFile(memory, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("README.md", (
+            "# Studio Boss production handoff\\n\\n"
+            "This pack contains the original brief, approved production plan, "
+            "specialist work packages and a handoff checklist. Review all outputs "
+            "against the acceptance criteria before treating them as production-ready.\\n"
+        ))
+        archive.writestr("brief.md", "# Original brief\\n\\n" + row["prompt"])
+        archive.writestr("production-plan.json", json.dumps(plan, indent=2, ensure_ascii=False))
+        archive.writestr("specialist-results.json", json.dumps(result, indent=2, ensure_ascii=False))
+        checklist = ["# Handoff and acceptance checklist", ""]
+        for index, item in enumerate(plan.get("deliverables", []), 1):
+            checklist.extend([f"## {index}. {item.get('name', 'Deliverable')}", ""])
+            for criterion in item.get("acceptance_criteria", []):
+                checklist.append(f"- [ ] {criterion}")
+            checklist.append("")
+        checklist.extend([
+            "## Production verification",
+            "",
+            "- [ ] Open and inspect every supplied deliverable.",
+            "- [ ] Run the required application or asset-specific checks.",
+            "- [ ] Confirm dependencies and licensing.",
+            "- [ ] Resolve failed specialist tasks before release.",
+            "- [ ] Obtain human sign-off.",
+        ])
+        archive.writestr("acceptance-checklist.md", "\\n".join(checklist))
+        for index, item in enumerate(deliverables, 1):
+            name = safe_filename(str(item.get("deliverable", "deliverable")), f"deliverable-{index}")
+            body = [
+                f"# {item.get('deliverable', 'Deliverable')}",
+                "",
+                f"**Discipline:** {item.get('discipline', 'General')}",
+                f"**Status:** {item.get('status', 'unknown')}",
+                "",
+            ]
+            if item.get("work_package"):
+                body.extend(["## Specialist work package", "", str(item["work_package"]), ""])
+            if item.get("error"):
+                body.extend(["## Error", "", str(item["error"]), ""])
+            archive.writestr(f"deliverables/{index:02d}-{name}.md", "\\n".join(body))
+    memory.seek(0)
+    return StreamingResponse(
+        memory,
+        media_type="application/zip",
+        headers={"Content-Disposition": f'attachment; filename="studio-boss-{job_id[:8]}.zip"'},
+    )
 
 
 @app.get("/jobs/{job_id}")
