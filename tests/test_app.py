@@ -754,6 +754,17 @@ def test_health_returns_service_unavailable_when_database_is_down(client, monkey
     assert response.json()["detail"] == "Studio database is unavailable."
 
 
+def test_health_returns_service_unavailable_when_database_path_fails(client, monkeypatch):
+    def unavailable():
+        raise OSError("simulated filesystem failure")
+    monkeypatch.setattr(main, "connect", unavailable)
+
+    response = client.get("/health")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Studio database is unavailable."
+
+
 def test_health_returns_service_unavailable_when_worker_is_down(client, monkeypatch):
     monkeypatch.setattr(main, "worker_thread", None)
 
