@@ -8,9 +8,11 @@ With \`ALLOW_BILLABLE_AI=false\` (the default), Studio Boss makes no external mo
 - a production specification;
 - an implementation work package;
 - a quality and release plan;
-- a ZIP handoff containing the brief, plan, specialist documents and acceptance checklist.
+- a working Taskboard browser app for explicitly supported task-tracker briefs;
+- an editable static business landing page for explicitly supported landing-page/business-website briefs;
+- a ZIP handoff containing the brief, plan, specialist documents, generated project files, QA report and acceptance checklist.
 
-This mode is deliberately transparent: it is not an AI model and does not create finished application code, images, video, audio or 3D assets. It creates structured planning and handoff documents at no API cost.
+This mode is deliberately bounded: it is not an AI model or general-purpose code generator. It creates two specific website templates, not arbitrary applications, games, images, video, audio or 3D assets. The templates are generated locally at no API cost. Static source checks are included; real-browser acceptance checks run separately in GitHub Actions.
 
 
 ## Supervised specialist workflow engine
