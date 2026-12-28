@@ -939,9 +939,20 @@ def test_task_tracker_brief_generates_functional_browser_app():
     assert "not synchronised across devices" in files["README.md"]
 
 
-def test_generic_web_brief_does_not_claim_task_tracker_implementation():
-    result = main.execute_local_plan(main.make_local_plan("Build a website for my bakery"))
+def test_generic_web_brief_does_not_claim_website_implementation():
+    result = main.execute_local_plan(main.make_local_plan("Build a website"))
     assert result["project_files"] == []
+
+
+def test_business_landing_page_brief_generates_editable_static_site():
+    result = main.execute_local_plan(main.make_local_plan("Build a website for my bakery"))
+    files = {item["path"]: item["content"] for item in result["project_files"]}
+    assert set(files) == {"index.html", "styles.css", "README.md"}
+    assert "Replace this placeholder" in files["index.html"]
+    assert "hello@example.com" in files["index.html"]
+    assert "business landing-page starter" in files["README.md"]
+    assert result["qa_report"]["status"] == "passed"
+    assert result["qa_report"]["scope"] == "static_source_checks_only"
 
 
 def test_task_tracker_brief_is_escaped_in_generated_html():
@@ -1130,3 +1141,36 @@ def test_artifact_pack_exports_dependency_graph_and_role_metadata(client, monkey
         handoff = archive.read("deliverables/01-Build.md").decode()
         assert "Specialist role:** builder" in handoff
         assert "Dependencies:** design" in handoff
+
+
+def test_landing_page_qa_report_checks_navigation_and_placeholders():
+    files = main.make_landing_page("Build a business website")
+    report = main.qa_generated_project(files)
+    assert report["status"] == "passed"
+    assert len(report["checks"]) == 5
+    assert any(check["name"] == "contact_placeholder_disclosed" for check in report["checks"])
+
+
+def test_landing_page_project_files_are_included_in_production_zip(client, monkeypatch):
+    import io
+    import zipfile
+
+    async def fake_execution(_plan):
+        files = main.make_landing_page("Build a landing page")
+        return {
+            "deliverables": [],
+            "project_files": files,
+            "qa_report": main.qa_generated_project(files),
+            "failed_count": 0,
+        }
+    monkeypatch.setattr(main, "execute_plan", fake_execution)
+    job_id = create_job(client, "Build a landing page").json()["id"]
+    client.post(f"/jobs/{job_id}/approval", headers=HEADERS, json={"approved": True})
+    claimed = main.claim_next_job()
+    main.process_claimed_job(*claimed)
+    response = client.get(f"/jobs/{job_id}/artifacts.zip", headers=HEADERS)
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert "project/index.html" in archive.namelist()
+        assert "project/styles.css" in archive.namelist()
+        assert "project/README.md" in archive.namelist()
+        assert "project/app.js" not in archive.namelist()
