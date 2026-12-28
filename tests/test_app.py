@@ -1,5 +1,6 @@
 import json
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi.testclient import TestClient
@@ -153,6 +154,72 @@ def test_approved_job_is_claimed_only_once(client):
             "SELECT status FROM jobs WHERE id='claim-test'"
         ).fetchone()[0]
     assert status == "running"
+
+
+
+def test_concurrent_workers_claim_an_approved_job_only_once(client):
+    main.init_db()
+    plan = {
+        "summary": "Concurrency test",
+        "deliverables": [{
+            "name": "Prototype",
+            "discipline": "design",
+            "task": "Build it",
+            "acceptance_criteria": ["Works"],
+        }],
+        "dependencies": [],
+        "risks": [],
+        "needs_user_approval": True,
+    }
+    with sqlite3.connect(main.DB) as connection:
+        connection.execute(
+            "INSERT INTO jobs(id,prompt,status,plan,created_at,updated_at,approved) "
+            "VALUES(?,?,?,?,?,?,1)",
+            ("concurrent-claim", "test prompt", "approved",
+             json.dumps(plan), main.now(), main.now()),
+        )
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        claims = list(pool.map(lambda _index: main.claim_next_job(), range(8)))
+
+    successful = [claim for claim in claims if claim is not None]
+    assert successful == [("concurrent-claim", plan)]
+    with sqlite3.connect(main.DB) as connection:
+        status = connection.execute(
+            "SELECT status FROM jobs WHERE id='concurrent-claim'"
+        ).fetchone()[0]
+    assert status == "running"
+
+
+def test_startup_recovery_leaves_unstarted_approved_jobs_untouched(client):
+    plan = {
+        "summary": "Pending plan",
+        "deliverables": [{
+            "name": "Prototype",
+            "discipline": "design",
+            "task": "Build it",
+            "acceptance_criteria": ["Works"],
+        }],
+        "dependencies": [],
+        "risks": [],
+        "needs_user_approval": True,
+    }
+    with sqlite3.connect(main.DB) as connection:
+        connection.execute(
+            "INSERT INTO jobs(id,prompt,status,plan,created_at,updated_at,approved) "
+            "VALUES(?,?,?,?,?,?,1)",
+            ("approved-pending", "test prompt", "approved",
+             json.dumps(plan), main.now(), main.now()),
+        )
+
+    main.recover_interrupted_jobs()
+
+    with sqlite3.connect(main.DB) as connection:
+        status = connection.execute(
+            "SELECT status FROM jobs WHERE id='approved-pending'"
+        ).fetchone()[0]
+    assert status == "approved"
+
 
 
 def insert_running_job():
