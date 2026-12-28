@@ -232,11 +232,12 @@ def test_process_claimed_job_does_not_claim_success_when_result_save_fails(clien
     def broken_connect():
         raise sqlite3.OperationalError("simulated database outage")
     monkeypatch.setattr(main, "connect", broken_connect)
+    test_db = main.DB
 
     main.process_claimed_job("worker-test", {"deliverables": [{"name": "Prototype"}]})
 
     monkeypatch.undo()
-    with sqlite3.connect(main.DB) as connection:
+    with sqlite3.connect(test_db) as connection:
         row = connection.execute(
             "SELECT status,result FROM jobs WHERE id='worker-test'"
         ).fetchone()
