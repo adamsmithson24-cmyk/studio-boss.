@@ -455,7 +455,7 @@ async function submitJob(){
   if(!r.ok) throw new Error(j.detail||'Request failed ('+r.status+').');
   message.textContent='Plan created. Review it below, then approve the work packages.';
   instructionInput.value='';await load();
- }catch(e){message.textContent='Could not reach the Boss: '+(e.message||'Unknown error');}
+ }catch(e){message.textContent='Boss request failed: '+(e.message||'Unknown error');}
  finally{askButton.disabled=false;askButton.textContent='Ask the Boss';}
 }
 async function approve(id,approved){
@@ -547,6 +547,12 @@ def approval(
     x_studio_token: str | None = Header(default=None),
 ):
     authorize(x_studio_token)
+    if body.approved and os.getenv("ALLOW_BILLABLE_AI", "false").strip().lower() not in {"1", "true", "yes"}:
+        raise HTTPException(
+            503,
+            "External AI calls are disabled to prevent charges. "
+            "No specialist work was started.",
+        )
     status = "approved" if body.approved else "rejected"
     with connect() as connection:
         changed = connection.execute(
