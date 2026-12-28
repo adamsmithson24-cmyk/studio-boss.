@@ -161,7 +161,7 @@ def insert_running_job():
             "INSERT INTO jobs(id,prompt,status,plan,created_at,updated_at,approved) "
             "VALUES(?,?,?,?,?,?,1)",
             ("worker-test", "test prompt", "running",
-             json.dumps({"deliverables": []}), main.now(), main.now()),
+             json.dumps({"deliverables": [{"name": "Prototype", "discipline": "design", "task": "Build it", "acceptance_criteria": ["Works"]}]}), main.now(), main.now()),
         )
 
 
