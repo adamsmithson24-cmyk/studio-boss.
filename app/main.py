@@ -361,6 +361,84 @@ def make_web_starter(instruction: str) -> list[dict[str, str]] | None:
     ]
 
 
+def make_landing_page(instruction: str) -> list[dict[str, str]] | None:
+    """Generate a transparent, editable static landing-page starter for explicit briefs."""
+    if not re.search(
+        r"\b(landing page|business website|marketing website|portfolio website|website for (?:my|a|an)\b)",
+        instruction, re.I
+    ):
+        return None
+    brief = html_escape(instruction[:2000])
+    return [
+        {"path": "index.html", "content": (
+            "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+            "<meta name=\"description\" content=\"An editable business landing page starter\">"
+            "<title>Your business | Welcome</title><link rel=\"stylesheet\" href=\"styles.css\">"
+            "</head><body><header class=\"site-header\"><a class=\"brand\" href=\"#top\">YOUR BRAND</a>"
+            "<nav aria-label=\"Main navigation\"><a href=\"#offer\">What we do</a>"
+            "<a href=\"#approach\">Our approach</a><a href=\"#contact\">Contact</a></nav></header>"
+            "<main id=\"top\"><section class=\"hero\"><p class=\"eyebrow\">A PLACEHOLDER FOR YOUR PROMISE</p>"
+            "<h1>Make your next move with confidence.</h1>"
+            "<p class=\"lead\">A clear, concise introduction to your product or service. Replace this text with the real value you provide.</p>"
+            "<a class=\"button\" href=\"#contact\">Start a conversation</a></section>"
+            "<section id=\"offer\" class=\"section\"><p class=\"eyebrow\">WHAT WE DO</p><h2>Make the value obvious.</h2>"
+            "<div class=\"cards\"><article><h3>Your offer</h3><p>Describe the main product or service in plain language.</p></article>"
+            "<article><h3>Why it matters</h3><p>Explain the customer problem you solve. Use specific, verifiable benefits.</p></article>"
+            "<article><h3>What happens next</h3><p>Set out the first step so visitors know how to get started.</p></article></div></section>"
+            "<section id=\"approach\" class=\"section approach\"><p class=\"eyebrow\">OUR APPROACH</p>"
+            "<h2>Good work starts with clarity.</h2><p>Use this section to explain your process, experience and what customers can expect. Add only claims you can substantiate.</p></section>"
+            "<section id=\"contact\" class=\"section contact\"><p class=\"eyebrow\">GET IN TOUCH</p>"
+            "<h2>Tell us what you need.</h2><p>Replace this placeholder with your preferred contact method and business details.</p>"
+            "<a class=\"button\" href=\"mailto:hello@example.com\">Email us</a>"
+            "<p class=\"placeholder\">Placeholder address: hello@example.com — replace before publishing.</p></section>"
+            "</main><footer>© YOUR BRAND · Replace with your business name and details.</footer>"
+            "<!-- Original brief: " + brief + " -->\n</body></html>\n"
+        )},
+        {"path": "styles.css", "content": (
+            ":root{font-family:Inter,system-ui,sans-serif;color:#172235;background:#f5f7fa;"
+            "--ink:#172235;--muted:#64748b;--accent:#d97736;--panel:#fff}"
+            "*{box-sizing:border-box}html{scroll-behavior:smooth}body{margin:0}"
+            ".site-header{max-width:1120px;margin:auto;padding:22px 28px;display:flex;justify-content:space-between;align-items:center;gap:20px}"
+            ".brand{font-weight:850;letter-spacing:.08em;color:var(--ink);text-decoration:none}"
+            "nav{display:flex;gap:24px;flex-wrap:wrap}nav a{color:var(--ink);text-decoration:none;font-size:14px}"
+            "a:focus-visible{outline:3px solid var(--accent);outline-offset:4px}"
+            ".hero{max-width:1120px;margin:44px auto 28px;padding:clamp(34px,8vw,100px) 28px;background:#e8edf4;border-radius:24px}"
+            ".eyebrow{font-size:11px;font-weight:800;letter-spacing:.16em;color:var(--accent)}"
+            "h1{font-size:clamp(42px,7vw,76px);line-height:1.02;letter-spacing:-.055em;max-width:780px;margin:18px 0}"
+            "h2{font-size:clamp(30px,4vw,46px);letter-spacing:-.04em;margin:12px 0 24px}"
+            ".lead{font-size:clamp(17px,2vw,21px);line-height:1.65;color:var(--muted);max-width:650px;margin-bottom:28px}"
+            ".button{display:inline-block;background:var(--ink);color:white;padding:14px 20px;border-radius:8px;text-decoration:none;font-weight:700}"
+            ".section{max-width:1120px;margin:0 auto;padding:70px 28px}.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}"
+            ".cards article{background:var(--panel);padding:24px;border:1px solid #e2e8f0;border-radius:14px}"
+            "h3{font-size:20px}.cards p,.approach>p:not(.eyebrow),.contact>p:not(.eyebrow){color:var(--muted);line-height:1.7}"
+            ".approach{background:#e8edf4;border-radius:20px}.approach>p:not(.eyebrow){max-width:720px;font-size:18px}"
+            ".contact{padding-bottom:90px}.placeholder{font-size:12px}footer{padding:26px;text-align:center;color:var(--muted);border-top:1px solid #e2e8f0}"
+            "@media(max-width:700px){.site-header{align-items:flex-start;flex-direction:column}nav{gap:14px}.cards{grid-template-columns:1fr}.hero{margin:20px 12px 0}.section{padding:52px 22px}}"
+        )},
+        {"path": "README.md", "content": (
+            "# Business landing page starter\n\n"
+            "A dependency-free static website generated locally by Studio Boss.\n\n"
+            "## Before publishing\n\n"
+            "Replace YOUR BRAND, the generic section copy, the example email address and footer details. "
+            "Add only accurate business claims, contact details and approved assets. Review the page on desktop "
+            "and mobile, check every link, and configure your own domain and hosting.\n\n"
+            "This is an editable starter template, not a finished branded website. No business facts were inferred "
+            "from the brief and no external services are connected.\n"
+        )},
+    ]
+
+
+def make_project_files(instruction: str) -> tuple[list[dict[str, str]], str | None]:
+    taskboard = make_web_starter(instruction)
+    if taskboard:
+        return taskboard, "task_tracker"
+    landing = make_landing_page(instruction)
+    if landing:
+        return landing, "business_landing_page"
+    return [], None
+
+
 def qa_generated_project(files: list[dict[str, str]]) -> dict[str, Any]:
     """Run bounded static checks; never imply a browser/runtime test occurred."""
     by_path = {
@@ -372,6 +450,31 @@ def qa_generated_project(files: list[dict[str, str]]) -> dict[str, Any]:
     checks = []
     def check(name: str, passed: bool, detail: str):
         checks.append({"name": name, "passed": bool(passed), "detail": detail})
+    if "app.js" not in by_path:
+        html = by_path.get("index.html", "")
+        css = by_path.get("styles.css", "")
+        check("expected_files", set(by_path) == {"index.html", "styles.css", "README.md"},
+              "The expected three-file static landing-page bundle is present.")
+        check("html_document", html.startswith("<!doctype html>") and 'lang="en"' in html,
+              "HTML document declaration and language are present.")
+        check("navigation_and_sections", all(token in html for token in (
+            'aria-label="Main navigation"', 'href="#offer"', 'id="offer"',
+            'id="approach"', 'id="contact"'
+        )), "Navigation links point to the included content sections.")
+        check("contact_placeholder_disclosed", "hello@example.com" in html and "Placeholder" in html,
+              "The example contact address is explicitly labelled as a placeholder.")
+        check("responsive_styles", "@media" in css and "focus-visible" in css,
+              "Responsive layout and keyboard-focus styling are present.")
+        return {
+            "status": "passed" if all(item["passed"] for item in checks) else "needs_review",
+            "scope": "static_source_checks_only",
+            "checks": checks,
+            "not_tested": [
+                "No real browser was launched by the server.",
+                "No business details, brand assets, contact destination or legal copy were verified.",
+                "No accessibility automation, cross-browser test or security penetration test was run.",
+            ],
+        }
     check("expected_files", set(by_path) == {"index.html", "styles.css", "app.js", "README.md"},
           "The expected four-file task-tracker bundle is present.")
     html = by_path.get("index.html", "")
@@ -441,20 +544,28 @@ def execute_local_plan(plan: dict[str, Any]) -> dict[str, Any]:
             "work_package": "\n".join(document),
             "generated_by": "local_template",
         })
-    project_files = make_web_starter(str(plan.get("original_brief", "")))
+    project_files, project_kind = make_project_files(str(plan.get("original_brief", "")))
     qa_report = qa_generated_project(project_files) if project_files else None
     if project_files:
+        if project_kind == "task_tracker":
+            project_name = "Taskboard browser application"
+            project_description = "Generated a dependency-free task tracker with add, complete, delete, filtering and browser-local persistence."
+            project_summary = "Generated a working task-tracker application"
+        else:
+            project_name = "Business landing page starter"
+            project_description = "Generated an editable, responsive static landing page with navigation, offer, approach and contact sections."
+            project_summary = "Generated an editable business landing-page starter"
         results.append({
-            "deliverable": "Taskboard browser application",
+            "deliverable": project_name,
             "discipline": "development",
             "status": "generated",
             "generated_by": "local_template",
-            "work_package": "Created a dependency-free task tracker with add, complete, delete, filtering and browser-local persistence.",
+            "work_package": project_description,
         })
         execution_summary = (
-            "Generated a working task-tracker application and ran "
+            project_summary + " and ran "
             + str(len(qa_report["checks"])) + " static source checks. "
-            "These checks do not replace real-browser or user-acceptance testing."
+            "Review placeholders and complete browser/user-acceptance checks before publishing."
         )
     else:
         execution_summary = (
@@ -474,7 +585,7 @@ def execute_local_plan(plan: dict[str, Any]) -> dict[str, Any]:
         },
         "execution_mode": "offline_local_templates",
         "parallel_limit": 1, "failed_count": 0,
-        "note": "No external AI or production tools were used. Only explicitly supported task-tracker briefs generate an application; other briefs receive planning handoffs only.",
+        "note": "No external AI or production tools were used. Explicit task-tracker and business landing-page briefs receive bounded local website templates; other briefs receive planning handoffs only.",
     }
 
 
