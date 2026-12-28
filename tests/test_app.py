@@ -893,7 +893,7 @@ def test_offline_web_brief_generates_safe_starter_files():
 
 def test_non_web_offline_brief_does_not_get_web_scaffold():
     plan = main.make_local_plan("Write a tabletop campaign setting")
-    result = __import__("asyncio").run(main.execute_local_plan(plan))
+    result = main.execute_local_plan(plan)
     assert result["project_files"] == []
 
 
