@@ -198,7 +198,7 @@ def test_process_claimed_job_marks_partial_results_completed_with_errors(client,
     monkeypatch.setattr(main, "execute_plan", partial)
     insert_running_job()
 
-    main.process_claimed_job("worker-test", {"deliverables": []})
+    main.process_claimed_job("worker-test", {"deliverables": [{"name": "Prototype", "discipline": "design", "task": "Build it", "acceptance_criteria": ["Works"]}]})
 
     with sqlite3.connect(main.DB) as connection:
         row = connection.execute(
@@ -250,7 +250,7 @@ def test_process_claimed_job_persists_success(client, monkeypatch):
     monkeypatch.setattr(main, "execute_plan", succeed)
     insert_running_job()
 
-    main.process_claimed_job("worker-test", {"deliverables": []})
+    main.process_claimed_job("worker-test", {"deliverables": [{"name": "Prototype", "discipline": "design", "task": "Build it", "acceptance_criteria": ["Works"]}]})
 
     with sqlite3.connect(main.DB) as connection:
         row = connection.execute(
@@ -267,7 +267,7 @@ def test_process_claimed_job_persists_sanitised_failure(client, monkeypatch):
     monkeypatch.setattr(main, "execute_plan", fail)
     insert_running_job()
 
-    main.process_claimed_job("worker-test", {"deliverables": []})
+    main.process_claimed_job("worker-test", {"deliverables": [{"name": "Prototype", "discipline": "design", "task": "Build it", "acceptance_criteria": ["Works"]}]})
 
     with sqlite3.connect(main.DB) as connection:
         row = connection.execute(
