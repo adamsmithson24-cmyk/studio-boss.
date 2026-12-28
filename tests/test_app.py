@@ -1052,8 +1052,7 @@ def test_dependency_failure_blocks_downstream_specialist_but_not_independent_wor
     monkeypatch.setenv("ALLOW_BILLABLE_AI", "true")
     calls = []
     async def specialist(_system, user):
-        payload = json.loads(user)
-        item = payload["assignment"]
+        item = json.loads(user)
         calls.append(item["id"])
         if item["id"] == "design":
             raise RuntimeError("design failed")
