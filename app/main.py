@@ -548,7 +548,7 @@ async def execute_plan(plan: dict[str, Any]) -> dict[str, Any]:
                 "Do not claim to have created files or run tools. Do not execute code."
             )
             brief = {
-                "assignment": item,
+                **item,
                 "completed_prerequisites": [
                     outcomes_by_id[dependency]
                     for dependency in item["depends_on"]
