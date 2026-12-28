@@ -752,3 +752,20 @@ def test_health_returns_service_unavailable_when_database_is_down(client, monkey
 
     assert response.status_code == 503
     assert response.json()["detail"] == "Studio database is unavailable."
+
+
+def test_health_returns_service_unavailable_when_worker_is_down(client, monkeypatch):
+    monkeypatch.setattr(main, "worker_thread", None)
+
+    response = client.get("/health")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Studio background worker is unavailable."
+
+
+def test_health_returns_success_when_database_and_worker_are_healthy(client):
+    assert main.worker_thread is not None
+    assert main.worker_thread.is_alive()
+    response = client.get("/health")
+    assert response.status_code == 200
+    assert response.json()["ok"] is True
