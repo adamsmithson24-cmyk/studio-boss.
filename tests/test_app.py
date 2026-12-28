@@ -1079,3 +1079,54 @@ def test_dependency_failure_blocks_downstream_specialist_but_not_independent_wor
     assert set(calls) == {"design", "docs"}
     assert result["failed_count"] == 1
     assert result["blocked_count"] == 1
+
+
+def test_dependency_workflow_is_visible_in_dashboard_result(client, monkeypatch):
+    async def fake_execution(_plan):
+        return {
+            "deliverables": [{
+                "deliverable": "Implementation", "work_package_id": "build",
+                "specialist_role": "builder", "depends_on": ["design"], "status": "blocked",
+                "blocked_by": ["design"],
+            }],
+            "workflow": {"layers": [["design"], ["build"]], "dependency_edges": [{"from": "design", "to": "build"}]},
+            "failed_count": 1,
+        }
+    monkeypatch.setattr(main, "execute_plan", fake_execution)
+    job_id = create_job(client).json()["id"]
+    client.post(f"/jobs/{job_id}/approval", headers=HEADERS, json={"approved": True})
+    claimed = main.claim_next_job()
+    main.process_claimed_job(*claimed)
+    page = client.get("/")
+    assert "Workflow order:" in page.text
+    # The dashboard JS renders roles, dependency edges and blocked reasons from result data.
+    assert "specialist_role" in page.text
+    assert "blocked_by" in page.text
+
+
+def test_artifact_pack_exports_dependency_graph_and_role_metadata(client, monkeypatch):
+    import io
+    import zipfile
+
+    async def fake_execution(_plan):
+        return {
+            "deliverables": [{
+                "deliverable": "Build", "work_package_id": "build",
+                "specialist_role": "builder", "depends_on": ["design"],
+                "status": "completed", "work_package": "Build notes",
+            }],
+            "workflow": {"layers": [["design"], ["build"]], "dependency_edges": [{"from": "design", "to": "build"}]},
+            "failed_count": 0,
+        }
+    monkeypatch.setattr(main, "execute_plan", fake_execution)
+    job_id = create_job(client).json()["id"]
+    client.post(f"/jobs/{job_id}/approval", headers=HEADERS, json={"approved": True})
+    claimed = main.claim_next_job()
+    main.process_claimed_job(*claimed)
+    response = client.get(f"/jobs/{job_id}/artifacts.zip", headers=HEADERS)
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        graph = json.loads(archive.read("workflow.json"))
+        assert graph["layers"] == [["design"], ["build"]]
+        handoff = archive.read("deliverables/01-Build.md").decode()
+        assert "Specialist role:** builder" in handoff
+        assert "Dependencies:** design" in handoff
