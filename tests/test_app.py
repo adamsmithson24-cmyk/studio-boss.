@@ -508,3 +508,23 @@ def test_every_job_endpoint_requires_authentication(client):
     assert client.post(
         f"/jobs/{job_id}/approval", json={"approved": True}
     ).status_code == 401
+
+def test_dashboard_script_csp_uses_unique_per_response_nonce(client):
+    import re
+    first = client.get("/")
+    second = client.get("/")
+    csp = first.headers["content-security-policy"]
+    match = re.search(r"script-src 'nonce-([^']+)'", csp)
+    assert match
+    nonce = match.group(1)
+    assert re.search(r'<script nonce="' + re.escape(nonce) + r'">', first.text)
+    script_policy = csp.split("script-src", 1)[1].split(";", 1)[0]
+    assert "'unsafe-inline'" not in script_policy
+    second_nonce = re.search(r"script-src 'nonce-([^']+)'", second.headers["content-security-policy"]).group(1)
+    assert nonce != second_nonce
+
+
+def test_dashboard_has_no_inline_event_handlers(client):
+    response = client.get("/")
+    assert "onchange=" not in response.text
+    assert "onclick=" not in response.text
