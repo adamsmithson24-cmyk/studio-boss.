@@ -741,3 +741,14 @@ def test_running_job_returns_conflict_when_billable_ai_is_disabled(client, monke
         json={"approved": True},
     )
     assert response.status_code == 409
+
+
+def test_health_returns_service_unavailable_when_database_is_down(client, monkeypatch):
+    def unavailable():
+        raise sqlite3.OperationalError("simulated database outage")
+    monkeypatch.setattr(main, "connect", unavailable)
+
+    response = client.get("/health")
+
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Studio database is unavailable."
