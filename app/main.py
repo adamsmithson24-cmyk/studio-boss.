@@ -414,7 +414,9 @@ def health():
     try:
         with connect() as connection:
             connection.execute("SELECT 1").fetchone()
-    except sqlite3.Error:
+    except (sqlite3.Error, OSError):
+        # Filesystem-level failures (missing/unwritable data directory, disk
+        # errors) are database availability failures too, not unhandled 500s.
         raise HTTPException(503, "Studio database is unavailable.") from None
     if worker_thread is None or not worker_thread.is_alive():
         raise HTTPException(503, "Studio background worker is unavailable.")
