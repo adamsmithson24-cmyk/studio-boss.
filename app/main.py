@@ -214,11 +214,26 @@ async def execute_plan(plan: dict[str, Any]) -> dict[str, Any]:
             }
 
     deliverables = plan.get("deliverables", [])
-    results = await asyncio.gather(*(run_specialist(item) for item in deliverables))
+    outcomes = await asyncio.gather(
+        *(run_specialist(item) for item in deliverables),
+        return_exceptions=True,
+    )
+    results = []
+    for item, outcome in zip(deliverables, outcomes):
+        if isinstance(outcome, Exception):
+            results.append({
+                "deliverable": item.get("name", "Untitled"),
+                "discipline": item.get("discipline", "general"),
+                "status": "failed",
+                "error": safe_error(outcome),
+            })
+        else:
+            results.append({**outcome, "status": "completed"})
     return {
         "deliverables": results,
         "execution_mode": "parallel_supervised_work_packages",
         "parallel_limit": 3,
+        "failed_count": sum(item["status"] == "failed" for item in results),
         "note": (
             "Specialist briefs run concurrently. External production tools and "
             "autonomous code execution are intentionally gated until connected."
@@ -249,22 +264,39 @@ def claim_next_job():
 
 
 def process_claimed_job(job_id: str, plan: dict[str, Any] | None) -> None:
-    """Execute one already-claimed job and persist a terminal state."""
+    """Execute one claimed job and persist its outcome without hiding DB failures."""
+    import logging
+
+    logger = logging.getLogger("studio_boss.worker")
     try:
         result = asyncio.run(execute_plan(plan or {}))
-        with connect() as connection:
-            connection.execute(
-                "UPDATE jobs SET status='completed',result=?,error=NULL,updated_at=? "
-                "WHERE id=? AND status='running'",
-                (json.dumps(result), now(), job_id),
-            )
     except Exception as exc:
+        try:
+            with connect() as connection:
+                connection.execute(
+                    "UPDATE jobs SET status='failed',error=?,updated_at=? "
+                    "WHERE id=? AND status='running'",
+                    (safe_error(exc)[:500], now(), job_id),
+                )
+        except Exception:
+            logger.exception("Could not persist failed state for job %s", job_id)
+        return
+
+    failed_count = result.get("failed_count", 0) if isinstance(result, dict) else 0
+    final_status = "completed_with_errors" if failed_count else "completed"
+    try:
         with connect() as connection:
-            connection.execute(
-                "UPDATE jobs SET status='failed',error=?,updated_at=? "
+            changed = connection.execute(
+                "UPDATE jobs SET status=?,result=?,error=NULL,updated_at=? "
                 "WHERE id=? AND status='running'",
-                (safe_error(exc)[:500], now(), job_id),
-            )
+                (final_status, json.dumps(result), now(), job_id),
+            ).rowcount
+            if changed != 1:
+                logger.error("Job %s was not in running state when saving its result", job_id)
+    except Exception:
+        # Do not report success when the result could not be committed. Leave the
+        # job running so startup recovery marks it failed rather than re-running it.
+        logger.exception("Could not persist result for job %s", job_id)
 
 
 def worker_loop():
