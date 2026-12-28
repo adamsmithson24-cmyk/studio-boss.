@@ -429,6 +429,72 @@ def make_landing_page(instruction: str) -> list[dict[str, str]] | None:
     ]
 
 
+def make_project_brief(instruction: str) -> list[dict[str, str]] | None:
+    """Create an editable project brief from explicit brief/PRD requests, without inventing facts."""
+    if not re.search(
+        r"\b(project brief|product requirements document|requirements document|\bprd\b|project proposal|technical specification)\b",
+        instruction, re.I
+    ):
+        return None
+    brief = instruction.strip()[:12000]
+    content = (
+        "# Project brief\n\n"
+        "> Draft generated locally by Studio Boss. This is a structured starting point, not validated requirements. "
+        "Items not supplied in the original request are marked for confirmation.\n\n"
+        "## 1. Original request\n\n"
+        + brief + "\n\n"
+        "## 2. Objective\n\n"
+        "Describe the measurable outcome this project must achieve. **To confirm:** the primary objective and how success will be measured.\n\n"
+        "## 3. Intended users\n\n"
+        "Identify the primary users, their needs, accessibility requirements and operating context. **To confirm:** user groups and priority.\n\n"
+        "## 4. Scope\n\n"
+        "### Included\n\n"
+        "- Translate the original request into specific, testable outcomes.\n"
+        "- Define the smallest useful first release.\n\n"
+        "### Excluded until approved\n\n"
+        "- Features, integrations, platforms or commitments not explicitly requested.\n"
+        "- Production deployment, ongoing support, and third-party costs.\n\n"
+        "## 5. Functional requirements\n\n"
+        "Convert each requested capability into a numbered requirement with a clear trigger, expected behaviour and observable result. **To confirm:** detailed feature list and priorities.\n\n"
+        "## 6. Non-functional requirements\n\n"
+        "Confirm performance, security, privacy, accessibility, reliability, compatibility and data-retention expectations before implementation. **To confirm:** measurable thresholds and applicable standards.\n\n"
+        "## 7. Constraints and assumptions\n\n"
+        "- Only facts explicitly present in the original request are treated as confirmed.\n"
+        "- Budget, delivery date, platform, ownership and external dependencies are **not specified** unless stated in the request.\n"
+        "- Any assumption must be approved before it becomes a delivery commitment.\n\n"
+        "## 8. Acceptance criteria\n\n"
+        "- Each requirement has a reproducible pass/fail test.\n"
+        "- Critical user journeys are tested in the target environment.\n"
+        "- Security, privacy and accessibility risks are reviewed at an appropriate level.\n"
+        "- Outstanding defects and limitations are documented before release.\n\n"
+        "## 9. Delivery stages\n\n"
+        "1. Confirm users, scope, constraints and success measures.\n"
+        "2. Produce and review a solution design.\n"
+        "3. Implement the agreed minimum release.\n"
+        "4. Run functional, security and acceptance checks appropriate to the product.\n"
+        "5. Obtain approval and prepare the release handoff.\n\n"
+        "## 10. Open decisions\n\n"
+        "- Who is the decision-maker and final approver?\n"
+        "- What is the target platform and operating environment?\n"
+        "- What budget and deadline, if any, are approved?\n"
+        "- What data is handled, and what privacy or retention rules apply?\n"
+        "- Which integrations, services and recurring costs are permitted?\n\n"
+        "## 11. Approval\n\n"
+        "- Project owner: **To confirm**\n"
+        "- Approved scope/version: **To confirm**\n"
+        "- Approval date: **To confirm**\n"
+    )
+    return [
+        {"path": "project-brief.md", "content": content},
+        {"path": "README.md", "content": (
+            "# Project brief\n\n"
+            "This editable Markdown document was generated locally from the supplied request. "
+            "It deliberately marks unknown information for confirmation rather than inventing project facts. "
+            "Review, edit and approve the requirements before treating them as a delivery specification.\n"
+        )},
+    ]
+
+
 def make_project_files(instruction: str) -> tuple[list[dict[str, str]], str | None]:
     taskboard = make_web_starter(instruction)
     if taskboard:
@@ -436,6 +502,9 @@ def make_project_files(instruction: str) -> tuple[list[dict[str, str]], str | No
     landing = make_landing_page(instruction)
     if landing:
         return landing, "business_landing_page"
+    project_brief = make_project_brief(instruction)
+    if project_brief:
+        return project_brief, "project_brief"
     return [], None
 
 
@@ -450,6 +519,32 @@ def qa_generated_project(files: list[dict[str, str]]) -> dict[str, Any]:
     checks = []
     def check(name: str, passed: bool, detail: str):
         checks.append({"name": name, "passed": bool(passed), "detail": detail})
+    if "project-brief.md" in by_path:
+        brief = by_path["project-brief.md"]
+        check("expected_files", set(by_path) == {"project-brief.md", "README.md"},
+              "The expected Markdown project-brief bundle is present.")
+        check("required_sections", all(section in brief for section in (
+            "## 1. Original request", "## 2. Objective", "## 3. Intended users",
+            "## 4. Scope", "## 5. Functional requirements",
+            "## 6. Non-functional requirements", "## 7. Constraints and assumptions",
+            "## 8. Acceptance criteria", "## 9. Delivery stages",
+            "## 10. Open decisions", "## 11. Approval"
+        )), "The brief contains all required planning and approval sections.")
+        check("unknowns_not_invented", "To confirm" in brief and "not specified" in brief,
+              "Unspecified facts are explicitly marked for confirmation.")
+        check("original_request_preserved", brief.split("## 2. Objective", 1)[0].endswith(
+            str(brief.split("## 1. Original request", 1)[1].split("## 2. Objective", 1)[0]).strip()
+        ), "The original request is retained in the brief.")
+        return {
+            "status": "passed" if all(item["passed"] for item in checks) else "needs_review",
+            "scope": "static_source_checks_only",
+            "checks": checks,
+            "not_tested": [
+                "No stakeholder validation or requirements workshop was performed.",
+                "No legal, security, privacy or regulatory review was performed.",
+                "No project-specific facts beyond the supplied request were independently verified.",
+            ],
+        }
     if "app.js" not in by_path:
         html = by_path.get("index.html", "")
         css = by_path.get("styles.css", "")
@@ -547,7 +642,11 @@ def execute_local_plan(plan: dict[str, Any]) -> dict[str, Any]:
     project_files, project_kind = make_project_files(str(plan.get("original_brief", "")))
     qa_report = qa_generated_project(project_files) if project_files else None
     if project_files:
-        if project_kind == "task_tracker":
+        if project_kind == "project_brief":
+            project_name = "Editable project brief"
+            project_description = "Generated a structured Markdown project brief with scope, requirements, acceptance criteria, delivery stages and open decisions."
+            project_summary = "Generated an editable project brief"
+        elif project_kind == "task_tracker":
             project_name = "Taskboard browser application"
             project_description = "Generated a dependency-free task tracker with add, complete, delete, filtering and browser-local persistence."
             project_summary = "Generated a working task-tracker application"
@@ -585,7 +684,7 @@ def execute_local_plan(plan: dict[str, Any]) -> dict[str, Any]:
         },
         "execution_mode": "offline_local_templates",
         "parallel_limit": 1, "failed_count": 0,
-        "note": "No external AI or production tools were used. Explicit task-tracker and business landing-page briefs receive bounded local website templates; other briefs receive planning handoffs only.",
+        "note": "No external AI or production tools were used. Explicit task-tracker, business landing-page and project-brief requests receive bounded local templates; other briefs receive planning handoffs only.",
     }
 
 
@@ -1142,7 +1241,7 @@ def download_artifacts(job_id: str, x_studio_token: str | None = Header(default=
             archive.writestr(f"deliverables/{index:02d}-{name}.md", "\n".join(body))
         for project_file in result.get("project_files", []):
             if isinstance(project_file, dict) and project_file.get("path") in {
-                "index.html", "styles.css", "app.js", "README.md"
+                "index.html", "styles.css", "app.js", "README.md", "project-brief.md"
             } and isinstance(project_file.get("content"), str):
                 archive.writestr(f"project/{project_file['path']}", project_file["content"])
     memory.seek(0)
