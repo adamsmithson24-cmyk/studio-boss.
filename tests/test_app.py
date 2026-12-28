@@ -984,3 +984,27 @@ def test_artifact_pack_includes_qa_report(client, monkeypatch):
         report = json.loads(archive.read("qa-report.json"))
         assert report["status"] == "passed"
         assert report["scope"] == "static_source_checks_only"
+
+
+def test_offline_outputs_distinguish_prepared_handoffs_from_generated_app():
+    result = main.execute_local_plan(main.make_local_plan("Build a task tracker web app"))
+    handoffs = [item for item in result["deliverables"] if item["generated_by"] == "local_template" and item["status"] == "prepared"]
+    generated = [item for item in result["deliverables"] if item["status"] == "generated"]
+    assert len(handoffs) == 3
+    assert len(generated) == 1
+    assert generated[0]["deliverable"] == "Taskboard browser application"
+    assert "static source checks" in result["execution_summary"]
+
+
+def test_unsupported_offline_brief_says_no_finished_deliverable_was_generated():
+    result = main.execute_local_plan(main.make_local_plan("Build a mobile game"))
+    assert all(item["status"] == "prepared" for item in result["deliverables"])
+    assert "No finished application" in result["execution_summary"]
+
+
+def test_dashboard_explains_offline_execution_and_static_qa_scope(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    assert "Static QA:" in response.text
+    assert "Browser testing not included." in response.text
+    assert "Technical result data" in response.text
