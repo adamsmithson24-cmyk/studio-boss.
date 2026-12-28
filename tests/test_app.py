@@ -879,3 +879,43 @@ def test_local_execution_creates_work_packages_without_provider(monkeypatch):
     assert result["failed_count"] == 0
     assert len(result["deliverables"]) == 3
     assert "No external AI" in result["deliverables"][0]["work_package"]
+
+
+def test_offline_web_brief_generates_safe_starter_files():
+    plan = main.make_local_plan("Build a web app for <script>alert('x')</script>")
+    result = __import__("asyncio").run(main.execute_local_plan(plan))
+    files = {item["path"]: item["content"] for item in result["project_files"]}
+    assert set(files) == {"index.html", "styles.css", "app.js", "README.md"}
+    assert "&lt;script&gt;" in files["index.html"]
+    assert "<script>alert('x')</script>" not in files["index.html"]
+    assert "addEventListener" in files["app.js"]
+
+
+def test_non_web_offline_brief_does_not_get_web_scaffold():
+    plan = main.make_local_plan("Write a tabletop campaign setting")
+    result = __import__("asyncio").run(main.execute_local_plan(plan))
+    assert result["project_files"] == []
+
+
+def test_artifact_pack_includes_generated_web_starter_files(client, monkeypatch):
+    import io
+    import zipfile
+
+    async def fake_execution(plan):
+        return {
+            "deliverables": [{"deliverable": "Web app", "discipline": "development",
+                              "status": "completed", "work_package": "Build it."}],
+            "project_files": [{"path": "index.html", "content": "<h1>Starter</h1>"},
+                              {"path": "app.js", "content": "console.log('ready')"}],
+            "failed_count": 0,
+        }
+    monkeypatch.setattr(main, "execute_plan", fake_execution)
+    job_id = create_job(client, "Build a web app").json()["id"]
+    client.post(f"/jobs/{job_id}/approval", headers=HEADERS, json={"approved": True})
+    claimed = main.claim_next_job()
+    assert claimed is not None
+    main.process_claimed_job(*claimed)
+    response = client.get(f"/jobs/{job_id}/artifacts.zip", headers=HEADERS)
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert archive.read("project/index.html").decode() == "<h1>Starter</h1>"
+        assert archive.read("project/app.js").decode() == "console.log('ready')"
