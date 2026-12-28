@@ -882,7 +882,7 @@ def test_local_execution_creates_work_packages_without_provider(monkeypatch):
 
 
 def test_offline_web_brief_generates_safe_starter_files():
-    plan = main.make_local_plan("Build a web app for <script>alert('x')</script>")
+    plan = main.make_local_plan("Build a task tracker web app for <script>alert('x')</script>")
     result = main.execute_local_plan(plan)
     files = {item["path"]: item["content"] for item in result["project_files"]}
     assert set(files) == {"index.html", "styles.css", "app.js", "README.md"}
