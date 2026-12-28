@@ -696,7 +696,7 @@ def test_full_lifecycle_runs_real_specialist_orchestration_with_mock_provider(cl
     assert completed.status_code == 200
     assert completed.json()["status"] == "completed"
     result = completed.json()["result"]
-    assert result["execution_mode"] == "parallel_supervised_work_packages"
+    assert result["execution_mode"] == "dependency_aware_supervised_specialists"
     assert result["failed_count"] == 0
     assert result["deliverables"][0]["status"] == "completed"
     assert result["deliverables"][0]["work_package"] == (
