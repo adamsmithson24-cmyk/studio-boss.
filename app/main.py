@@ -449,6 +449,8 @@ const message=document.getElementById('message');
 const jobs=document.getElementById('jobs');
 tokenInput.value=sessionStorage.getItem('studioToken')||'';
 tokenInput.addEventListener('input',()=>sessionStorage.setItem('studioToken',tokenInput.value.trim()));
+// Load existing work as soon as the user finishes entering their access token.
+tokenInput.addEventListener('change',load);
 async function api(path,opts={}){
  const token=tokenInput.value.trim();
  if(!token) throw new Error('Paste your Studio access token into the box above first.');
