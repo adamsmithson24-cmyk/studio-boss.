@@ -631,3 +631,55 @@ def test_job_list_is_bounded_to_latest_100(client):
     jobs = client.get("/jobs", headers=HEADERS)
     assert jobs.status_code == 200
     assert len(jobs.json()) == 100
+
+
+def test_provider_never_constructs_http_client_when_billing_is_disabled(monkeypatch):
+    import asyncio
+
+    monkeypatch.setenv("ALLOW_BILLABLE_AI", "false")
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-not-real")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "")
+    configured = main.Provider()
+
+    def forbidden_client(*_args, **_kwargs):
+        pytest.fail("HTTP client must not be created while billable AI is disabled")
+
+    monkeypatch.setattr(main.httpx, "AsyncClient", forbidden_client)
+    with pytest.raises(RuntimeError, match="disabled to prevent charges"):
+        asyncio.run(configured.ask("system", "user"))
+
+
+def test_full_lifecycle_runs_real_specialist_orchestration_with_mock_provider(client, monkeypatch):
+    async def fake_provider(_system, user):
+        item = json.loads(user)
+        return f"Mock specialist output for {item['name']}"
+
+    monkeypatch.setattr(main.provider, "ask", fake_provider)
+
+    created = create_job(client)
+    assert created.status_code == 200
+    job_id = created.json()["id"]
+    plan = created.json()["plan"]
+    assert plan["deliverables"][0]["name"] == "Prototype"
+
+    approved = client.post(
+        f"/jobs/{job_id}/approval",
+        headers=HEADERS,
+        json={"approved": True},
+    )
+    assert approved.status_code == 200
+
+    claimed = main.claim_next_job()
+    assert claimed is not None and claimed[0] == job_id
+    main.process_claimed_job(*claimed)
+
+    completed = client.get(f"/jobs/{job_id}", headers=HEADERS)
+    assert completed.status_code == 200
+    assert completed.json()["status"] == "completed"
+    result = completed.json()["result"]
+    assert result["execution_mode"] == "parallel_supervised_work_packages"
+    assert result["failed_count"] == 0
+    assert result["deliverables"][0]["status"] == "completed"
+    assert result["deliverables"][0]["work_package"] == (
+        "Mock specialist output for Prototype"
+    )
