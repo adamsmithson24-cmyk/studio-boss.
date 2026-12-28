@@ -944,6 +944,31 @@ def test_generic_web_brief_does_not_claim_website_implementation():
     assert result["project_files"] == []
 
 
+def test_project_brief_generates_editable_markdown_and_static_qa():
+    request = "Create a project brief for a family budgeting app"
+    result = main.execute_local_plan(main.make_local_plan(request))
+    files = {item["path"]: item["content"] for item in result["project_files"]}
+    assert set(files) == {"project-brief.md", "README.md"}
+    assert request in files["project-brief.md"]
+    assert "## 8. Acceptance criteria" in files["project-brief.md"]
+    assert "To confirm" in files["project-brief.md"]
+    assert result["qa_report"]["status"] == "passed"
+    assert result["qa_report"]["scope"] == "static_source_checks_only"
+
+
+def test_project_brief_does_not_trigger_on_generic_project_word():
+    assert main.make_project_brief("Build a project") is None
+
+
+def test_project_brief_qa_fails_when_required_sections_are_missing():
+    report = main.qa_generated_project([
+        {"path": "project-brief.md", "content": "# Incomplete"},
+        {"path": "README.md", "content": "Draft"},
+    ])
+    assert report["status"] == "needs_review"
+    assert not next(c for c in report["checks"] if c["name"] == "required_sections")["passed"]
+
+
 def test_business_landing_page_brief_generates_editable_static_site():
     result = main.execute_local_plan(main.make_local_plan("Build a website for my bakery"))
     files = {item["path"]: item["content"] for item in result["project_files"]}
@@ -1174,3 +1199,27 @@ def test_landing_page_project_files_are_included_in_production_zip(client, monke
         assert "project/styles.css" in archive.namelist()
         assert "project/README.md" in archive.namelist()
         assert "project/app.js" not in archive.namelist()
+
+
+
+def test_project_brief_is_included_in_downloadable_pack(client, monkeypatch):
+    import io
+    import zipfile
+
+    async def fake_execution(_plan):
+        files = main.make_project_brief("Create a project brief")
+        return {
+            "deliverables": [],
+            "project_files": files,
+            "qa_report": main.qa_generated_project(files),
+            "failed_count": 0,
+        }
+    monkeypatch.setattr(main, "execute_plan", fake_execution)
+    job_id = create_job(client, "Create a project brief").json()["id"]
+    client.post(f"/jobs/{job_id}/approval", headers=HEADERS, json={"approved": True})
+    claimed = main.claim_next_job()
+    main.process_claimed_job(*claimed)
+    response = client.get(f"/jobs/{job_id}/artifacts.zip", headers=HEADERS)
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert "project/project-brief.md" in archive.namelist()
+        assert "project/README.md" in archive.namelist()
