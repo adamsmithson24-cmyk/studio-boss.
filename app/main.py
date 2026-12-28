@@ -411,6 +411,11 @@ def authorize(x_studio_token: str | None):
 
 @app.get("/health")
 def health():
+    try:
+        with connect() as connection:
+            connection.execute("SELECT 1").fetchone()
+    except sqlite3.Error:
+        raise HTTPException(503, "Studio database is unavailable.") from None
     return {"ok": True, "service": "studio-boss", "version": "0.1.0"}
 
 
