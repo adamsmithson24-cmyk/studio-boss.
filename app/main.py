@@ -308,6 +308,51 @@ def make_web_starter(instruction: str) -> list[dict[str, str]] | None:
         )},
     ]
 
+
+def qa_generated_project(files: list[dict[str, str]]) -> dict[str, Any]:
+    """Run bounded static checks; never imply a browser/runtime test occurred."""
+    by_path = {
+        item.get("path"): item.get("content", "")
+        for item in files
+        if isinstance(item, dict) and isinstance(item.get("path"), str)
+        and isinstance(item.get("content"), str)
+    }
+    checks = []
+    def check(name: str, passed: bool, detail: str):
+        checks.append({"name": name, "passed": bool(passed), "detail": detail})
+    check("expected_files", set(by_path) == {"index.html", "styles.css", "app.js", "README.md"},
+          "The expected four-file task-tracker bundle is present.")
+    html = by_path.get("index.html", "")
+    js = by_path.get("app.js", "")
+    css = by_path.get("styles.css", "")
+    check("html_document", html.startswith("<!doctype html>") and 'lang="en"' in html,
+          "HTML document declaration and language are present.")
+    check("asset_links", 'href="styles.css"' in html and 'src="app.js"' in html,
+          "HTML references the bundled stylesheet and script.")
+    check("task_crud_and_filters", all(token in js for token in (
+        "addEventListener", "tasks.unshift", "tasks.filter", "task.done", "remove"
+    )), "Generated JavaScript contains add, complete, delete and filter handlers.")
+    check("local_persistence", "localStorage" in js and "STORAGE_KEY" in js,
+          "Task state is stored in browser local storage.")
+    check("safe_user_text_rendering", "textContent=task.title" in js and "innerHTML" not in js,
+          "Task titles are inserted as text; dynamic HTML insertion is not used.")
+    check("responsive_styles", "@media" in css and "focus-visible" in css,
+          "Responsive and keyboard-focus styling is present.")
+    passed = all(item["passed"] for item in checks)
+    return {
+        "status": "passed" if passed else "needs_review",
+        "scope": "static_source_checks_only",
+        "checks": checks,
+        "not_tested": [
+            "No real browser was launched by the server.",
+            "No cross-browser, accessibility automation, persistence recovery or user acceptance test was run.",
+            "No security penetration test was performed.",
+        ],
+    }
+
+
+
+
 def execute_local_plan(plan: dict[str, Any]) -> dict[str, Any]:
     """Produce handoff documents locally, with no network or model usage."""
     results = []
@@ -337,8 +382,10 @@ def execute_local_plan(plan: dict[str, Any]) -> dict[str, Any]:
             "generated_by": "local_template",
         })
     project_files = make_web_starter(str(plan.get("original_brief", "")))
+    qa_report = qa_generated_project(project_files) if project_files else None
     return {
         "deliverables": results, "project_files": project_files or [],
+        "qa_report": qa_report,
         "execution_mode": "offline_local_templates",
         "parallel_limit": 1, "failed_count": 0,
         "note": "Completed locally without external API requests. Matching task-tracker briefs receive a working browser app. Other briefs receive planning documents only.",
@@ -797,6 +844,8 @@ def download_artifacts(job_id: str, x_studio_token: str | None = Header(default=
         archive.writestr("brief.md", "# Original brief\\n\\n" + row["prompt"])
         archive.writestr("production-plan.json", json.dumps(plan, indent=2, ensure_ascii=False))
         archive.writestr("specialist-results.json", json.dumps(result, indent=2, ensure_ascii=False))
+        if isinstance(result.get("qa_report"), dict):
+            archive.writestr("qa-report.json", json.dumps(result["qa_report"], indent=2, ensure_ascii=False))
         checklist = ["# Handoff and acceptance checklist", ""]
         for index, item in enumerate(plan.get("deliverables", []), 1):
             checklist.extend([f"## {index}. {item.get('name', 'Deliverable')}", ""])
