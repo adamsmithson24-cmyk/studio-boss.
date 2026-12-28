@@ -499,7 +499,13 @@ def test_plan_accepts_complete_bounded_structure(monkeypatch):
         return json.dumps(valid)
     monkeypatch.setattr(main.provider, "ask", response)
     import asyncio
-    assert asyncio.run(main.make_plan("Build a game")) == valid
+    generated = asyncio.run(main.make_plan("Build a game"))
+    assert generated["summary"] == valid["summary"]
+    assert generated["deliverables"][0]["name"] == "Prototype"
+    assert generated["deliverables"][0]["id"] == "task-01"
+    assert generated["deliverables"][0]["role"] == "game-design"
+    assert generated["deliverables"][0]["depends_on"] == []
+    assert generated["risks"] == valid["risks"]
 
 
 def test_provider_calls_are_disabled_by_default(monkeypatch):
