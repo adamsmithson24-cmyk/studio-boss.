@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
@@ -370,7 +370,10 @@ app = FastAPI(title="Studio Boss", version="0.1.0", lifespan=lifespan)
 
 
 @app.middleware("http")
-async def security_headers(request, call_next):
+async def security_headers(request: Request, call_next):
+    # A fresh nonce allows only this response's dashboard script to execute.
+    csp_nonce = secrets.token_urlsafe(18)
+    request.state.csp_nonce = csp_nonce
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
@@ -381,7 +384,7 @@ async def security_headers(request, call_next):
     response.headers["Cache-Control"] = "no-store"
     if request.url.path == "/":
         response.headers["Content-Security-Policy"] = (
-            "default-src 'none'; script-src 'unsafe-inline'; "
+            "default-src 'none'; script-src 'nonce-{csp_nonce}'; "
             "style-src 'unsafe-inline'; connect-src 'self'; "
             "img-src 'self' data:; base-uri 'none'; "
             "frame-ancestors 'none'; form-action 'none'"
@@ -412,8 +415,8 @@ def health():
 
 
 @app.get("/", response_class=HTMLResponse)
-def dashboard():
-    return HTMLResponse("""<!doctype html>
+def dashboard(request: Request):
+    page = """<!doctype html>
 <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Studio Boss</title><style>
 body{font:16px system-ui;background:#101319;color:#edf1f7;max-width:900px;margin:40px auto;padding:0 18px}
@@ -425,11 +428,11 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#cbd5e1}.muted{color:#9ca8
 </style></head><body><h1>Studio Boss</h1>
 <label>Studio access token <input id="token" type="password" placeholder="Paste your Studio access token"
 style="background:#1b222d;color:white;border:1px solid #394456;border-radius:8px;padding:10px;width:min(420px,90%)"
-onchange="sessionStorage.setItem('studioToken',this.value)"></label>
+></label>
 <p>One brief in. A structured production plan out. Review and approve before specialist work packages are generated.</p>
 <textarea id="instruction" placeholder="Describe what you want to make, in your own words..."></textarea>
 <br><button id="askBoss" type="button">Ask the Boss</button><div id="message" class="muted" role="status" aria-live="polite"></div>
-<h2>Studio jobs</h2><div id="jobs"></div><script>
+<h2>Studio jobs</h2><div id="jobs"></div><script nonce="__CSP_NONCE__">
 const tokenInput=document.getElementById('token');
 const instructionInput=document.getElementById('instruction');
 const askButton=document.getElementById('askBoss');
@@ -485,7 +488,8 @@ async function load(){
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 askButton.addEventListener('click',submitJob);
 load();setInterval(load,5000);
-</script></body></html>""")
+</script></body></html>"""
+    return HTMLResponse(page.replace("__CSP_NONCE__", request.state.csp_nonce))
 
 
 @app.post("/jobs")
