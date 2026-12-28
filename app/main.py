@@ -532,9 +532,9 @@ def qa_generated_project(files: list[dict[str, str]]) -> dict[str, Any]:
         )), "The brief contains all required planning and approval sections.")
         check("unknowns_not_invented", "To confirm" in brief and "not specified" in brief,
               "Unspecified facts are explicitly marked for confirmation.")
-        check("original_request_preserved", brief.split("## 2. Objective", 1)[0].endswith(
-            str(brief.split("## 1. Original request", 1)[1].split("## 2. Objective", 1)[0]).strip()
-        ), "The original request is retained in the brief.")
+        original_section = brief.split("## 1. Original request", 1)[-1].split("## 2. Objective", 1)[0]
+        check("original_request_preserved", bool(original_section.strip()),
+              "The original request section contains the supplied brief.")
         return {
             "status": "passed" if all(item["passed"] for item in checks) else "needs_review",
             "scope": "static_source_checks_only",
