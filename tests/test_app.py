@@ -693,7 +693,7 @@ def test_full_lifecycle_runs_real_specialist_orchestration_with_mock_provider(cl
     )
 
 
-def test_approval_is_blocked_when_billable_ai_is_disabled(client, monkeypatch):
+def test_approval_uses_free_local_execution_when_billable_ai_is_disabled(client, monkeypatch):
     job_id = create_job(client).json()["id"]
     monkeypatch.setenv("ALLOW_BILLABLE_AI", "false")
 
@@ -703,10 +703,14 @@ def test_approval_is_blocked_when_billable_ai_is_disabled(client, monkeypatch):
         json={"approved": True},
     )
 
-    assert response.status_code == 503
-    assert "disabled to prevent charges" in response.json()["detail"]
+    assert response.status_code == 200
+    assert response.json()["status"] == "approved"
+    claimed = main.claim_next_job()
+    assert claimed is not None and claimed[0] == job_id
+    main.process_claimed_job(*claimed)
     job = client.get(f"/jobs/{job_id}", headers=HEADERS).json()
-    assert job["status"] == "awaiting_approval"
+    assert job["status"] == "completed"
+    assert job["result"]["execution_mode"] == "offline_local_templates"
 
 
 def test_rejection_remains_available_when_billable_ai_is_disabled(client, monkeypatch):
@@ -845,3 +849,28 @@ def test_dashboard_offers_download_for_completed_work(client):
     assert "Download production pack (.zip)" in response.text
     assert "data-download" in response.text
     assert "downloadPack" in response.text
+
+
+def test_local_plan_is_available_without_provider_calls(monkeypatch):
+    monkeypatch.setenv("ALLOW_BILLABLE_AI", "false")
+    async def forbidden(*_args, **_kwargs):
+        pytest.fail("Offline planning must not call a provider")
+    monkeypatch.setattr(main.provider, "ask", forbidden)
+    import asyncio
+    plan = asyncio.run(main.make_plan("Build a simple family budget app"))
+    assert plan["planning_mode"] == "offline_rule_based"
+    assert len(plan["deliverables"]) == 3
+    assert "family budget app" in plan["deliverables"][0]["task"]
+
+
+def test_local_execution_creates_work_packages_without_provider(monkeypatch):
+    monkeypatch.setenv("ALLOW_BILLABLE_AI", "false")
+    async def forbidden(*_args, **_kwargs):
+        pytest.fail("Offline execution must not call a provider")
+    monkeypatch.setattr(main.provider, "ask", forbidden)
+    import asyncio
+    result = asyncio.run(main.execute_plan(main.make_local_plan("Make a game")))
+    assert result["execution_mode"] == "offline_local_templates"
+    assert result["failed_count"] == 0
+    assert len(result["deliverables"]) == 3
+    assert "No external AI" in result["deliverables"][0]["work_package"]
