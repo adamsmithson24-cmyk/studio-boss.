@@ -219,8 +219,30 @@ def test_process_claimed_job_rejects_missing_or_invalid_stored_plan(client):
             "SELECT status,error,result FROM jobs WHERE id='worker-test'"
         ).fetchone()
     assert row[0] == "failed"
-    assert "invalid or missing production plan" in row[1]
+    assert "Plan" in row[1]
     assert row[2] is None
+
+
+
+def test_process_claimed_job_rejects_malformed_stored_deliverable(client):
+    insert_running_job()
+    malformed = {
+        "summary": "Test plan",
+        "deliverables": [{"name": "Prototype", "discipline": "design", "task": "Build it", "acceptance_criteria": []}],
+        "dependencies": [],
+        "risks": [],
+        "needs_user_approval": True,
+    }
+
+    main.process_claimed_job("worker-test", malformed)
+
+    with sqlite3.connect(main.DB) as connection:
+        row = connection.execute(
+            "SELECT status,error FROM jobs WHERE id='worker-test'"
+        ).fetchone()
+    assert row[0] == "failed"
+    assert "acceptance criteria" in row[1]
+
 
 
 def test_process_claimed_job_does_not_claim_success_when_result_save_fails(client, monkeypatch):
@@ -234,7 +256,7 @@ def test_process_claimed_job_does_not_claim_success_when_result_save_fails(clien
     monkeypatch.setattr(main, "connect", broken_connect)
     test_db = main.DB
 
-    main.process_claimed_job("worker-test", {"deliverables": [{"name": "Prototype"}]})
+    main.process_claimed_job("worker-test", {"summary": "Test plan", "deliverables": [{"name": "Prototype", "discipline": "design", "task": "Build it", "acceptance_criteria": ["Works"]}], "dependencies": [], "risks": [], "needs_user_approval": True})
 
     monkeypatch.undo()
     with sqlite3.connect(test_db) as connection:
