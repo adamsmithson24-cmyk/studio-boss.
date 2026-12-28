@@ -588,3 +588,46 @@ def test_dashboard_escapes_all_dynamic_job_content(client):
     assert "esc(JSON.stringify(j.result,null,2))" in page
     assert "esc(j.error)" in page
     assert "function esc(s)" in page
+
+
+def test_provider_disabled_request_fails_closed_without_creating_job(client, monkeypatch):
+    async def disabled(_instruction):
+        raise RuntimeError(
+            "External AI calls are disabled to prevent charges. "
+            "No provider request was sent."
+        )
+    monkeypatch.setattr(main, "make_plan", disabled)
+
+    response = create_job(client)
+
+    assert response.status_code == 503
+    assert "No provider request was sent" in response.json()["detail"]
+    assert client.get("/jobs", headers=HEADERS).json() == []
+
+
+def test_rejected_job_is_never_claimed_by_worker(client):
+    job_id = create_job(client).json()["id"]
+    rejected = client.post(
+        f"/jobs/{job_id}/approval", headers=HEADERS,
+        json={"approved": False},
+    )
+    assert rejected.status_code == 200
+
+    assert main.claim_next_job() is None
+    job = client.get(f"/jobs/{job_id}", headers=HEADERS).json()
+    assert job["status"] == "rejected"
+
+
+def test_job_list_is_bounded_to_latest_100(client):
+    with sqlite3.connect(main.DB) as connection:
+        for index in range(105):
+            timestamp = f"2026-01-01T00:00:{index:02d}+00:00"
+            connection.execute(
+                "INSERT INTO jobs(id,prompt,status,created_at,updated_at) "
+                "VALUES(?,?,?,?,?)",
+                (f"job-{index:03d}", "test", "rejected", timestamp, timestamp),
+            )
+
+    jobs = client.get("/jobs", headers=HEADERS)
+    assert jobs.status_code == 200
+    assert len(jobs.json()) == 100
