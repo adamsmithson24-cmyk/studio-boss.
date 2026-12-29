@@ -513,17 +513,78 @@ def make_project_brief(instruction: str) -> list[dict[str, str]] | None:
     ]
 
 
+# Ordered capability registry: every offline production path has a visible contract.
+PRODUCTION_CAPABILITIES: tuple[dict[str, Any], ...] = (
+    {
+        "id": "task_tracker",
+        "name": "Task tracker application",
+        "category": "web_application",
+        "description": "Browser-based task tracker with creation, completion, filtering, deletion and local persistence.",
+        "trigger": "Explicit task tracker, task manager or to-do app request.",
+        "outputs": ["index.html", "styles.css", "app.js", "README.md"],
+        "validation": ["Static source checks", "Separate Chromium acceptance workflow"],
+        "limitations": ["Browser-local storage only", "No accounts or cross-device sync", "Template content requires review"],
+        "detector": lambda instruction: bool(re.search(
+            r"\b(task tracker|task-tracker|task manager|to.do list|todo app|to-do app)\b",
+            instruction, re.I
+        )),
+        "generator": make_web_starter,
+    },
+    {
+        "id": "business_landing_page",
+        "name": "Business landing page",
+        "category": "web_application",
+        "description": "Editable responsive static landing page starter with navigation, offer, approach and contact sections.",
+        "trigger": "Explicit landing page, business website, marketing website or portfolio website request.",
+        "outputs": ["index.html", "styles.css", "README.md"],
+        "validation": ["Static source checks"],
+        "limitations": ["Generic placeholder copy", "No verified business details or assets", "Not deployed or domain-connected"],
+        "detector": lambda instruction: bool(re.search(
+            r"\b(landing page|business website|marketing website|portfolio website|website for (?:my|a|an)\b)",
+            instruction, re.I
+        )),
+        "generator": make_landing_page,
+    },
+    {
+        "id": "project_brief",
+        "name": "Project brief / requirements document",
+        "category": "documentation",
+        "description": "Editable Markdown brief with scope, requirements, acceptance criteria, delivery stages and open decisions.",
+        "trigger": "Explicit project brief, PRD, project proposal or technical specification request.",
+        "outputs": ["project-brief.md", "README.md"],
+        "validation": ["Required-section checks", "Unknown-fact disclosure checks"],
+        "limitations": ["Draft only", "Stakeholder validation and project-specific fact checking remain outstanding"],
+        "detector": lambda instruction: bool(re.search(
+            r"\b(project brief|product requirements document|requirements document|prd|project proposal|technical specification)\b",
+            instruction, re.I
+        )),
+        "generator": make_project_brief,
+    },
+)
+
+
+def capability_catalog() -> list[dict[str, Any]]:
+    """Expose capability contracts without executable detector/generator objects."""
+    return [
+        {key: value for key, value in capability.items()
+         if key not in {"detector", "generator"}}
+        for capability in PRODUCTION_CAPABILITIES
+    ]
+
+
+def resolve_capability(instruction: str) -> tuple[dict[str, Any] | None, list[dict[str, str]]]:
+    """Select the first matching registered capability and run its bounded generator."""
+    for capability in PRODUCTION_CAPABILITIES:
+        if capability["detector"](instruction):
+            files = capability["generator"](instruction)
+            if files:
+                return capability, files
+    return None, []
+
+
 def make_project_files(instruction: str) -> tuple[list[dict[str, str]], str | None]:
-    taskboard = make_web_starter(instruction)
-    if taskboard:
-        return taskboard, "task_tracker"
-    landing = make_landing_page(instruction)
-    if landing:
-        return landing, "business_landing_page"
-    project_brief = make_project_brief(instruction)
-    if project_brief:
-        return project_brief, "project_brief"
-    return [], None
+    capability, files = resolve_capability(instruction)
+    return files, capability["id"] if capability else None
 
 
 def qa_generated_project(files: list[dict[str, str]]) -> dict[str, Any]:
@@ -991,6 +1052,20 @@ def authorize(x_studio_token: str | None):
         raise HTTPException(503, "Studio access token is not configured.")
     if not x_studio_token or not secrets.compare_digest(x_studio_token, API_TOKEN):
         raise HTTPException(401, "Invalid studio token")
+
+
+@app.get("/capabilities")
+def get_capabilities(x_studio_token: str | None = Header(default=None)):
+    authorize(x_studio_token)
+    return {
+        "mode": "offline_local_templates",
+        "billing_enabled": billing_enabled(),
+        "capabilities": capability_catalog(),
+        "unsupported_request_policy": (
+            "If no registered capability matches, Studio Boss prepares planning handoffs only "
+            "and does not claim to have generated a finished deliverable."
+        ),
+    }
 
 
 @app.get("/health")
