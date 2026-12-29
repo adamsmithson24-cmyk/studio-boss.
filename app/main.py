@@ -1213,12 +1213,107 @@ def dashboard(request: Request):
     page = """<!doctype html>
 <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Studio Boss</title><style>
-body{font:16px system-ui;background:#101319;color:#edf1f7;max-width:900px;margin:40px auto;padding:0 18px}
-h1{font-size:30px}p{color:#aeb8c8}
-textarea{width:100%;min-height:130px;background:#1b222d;color:white;border:1px solid #394456;border-radius:10px;padding:12px;font:inherit;box-sizing:border-box}
-button{background:#e68a36;color:#171717;border:0;border-radius:8px;padding:12px 18px;font-weight:700;margin:12px 0;cursor:pointer}
-.job{background:#1b222d;border:1px solid #394456;border-radius:10px;padding:14px;margin:12px 0}
-pre{white-space:pre-wrap;overflow-wrap:anywhere;color:#cbd5e1}.muted{color:#9ca8b8}
+:root{
+ color-scheme:dark;
+ --bg:#0b0e13;--surface:#131923;--surface-raised:#192231;--surface-soft:#101720;
+ --border:#283447;--border-strong:#39485e;--text:#f2f5fa;--muted:#a1adbd;
+ --accent:#f29a45;--accent-strong:#ffb366;--good:#54c69a;--warn:#e7bd70;
+ --radius:16px;--shadow:0 18px 50px rgba(0,0,0,.24)
+}
+*{box-sizing:border-box}
+html{min-height:100%;background:var(--bg);scroll-behavior:smooth}
+body{
+ position:relative;isolation:isolate;min-height:100vh;max-width:1040px;
+ margin:0 auto;padding:58px 28px 80px;color:var(--text);
+ background:transparent;font:15px/1.6 Inter,ui-sans-serif,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;
+ letter-spacing:.005em
+}
+body:before{
+ content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;
+ background:radial-gradient(ellipse at 12% 0%,rgba(242,154,69,.10),transparent 34%),
+ radial-gradient(ellipse at 100% 18%,rgba(78,111,157,.10),transparent 32%),
+ linear-gradient(180deg,#0d1118 0%,#0b0e13 55%,#0e131b 100%)
+}
+h1,h2,h3{color:var(--text);line-height:1.2;letter-spacing:-.035em}
+h1{font-size:clamp(2.2rem,5vw,3.1rem);font-weight:750;margin:0 0 12px}
+h1:before{content:"PRODUCTION WORKSPACE";display:block;margin-bottom:14px;color:var(--accent);font-size:11px;font-weight:800;letter-spacing:.19em}
+h2{font-size:1.25rem;font-weight:700;margin:38px 0 14px}
+h3{font-size:1rem;font-weight:700;margin:0 0 6px}
+p{color:var(--muted);margin:9px 0 16px}
+body>p:first-of-type{max-width:690px;font-size:1.02rem;line-height:1.75;margin:0 0 28px}
+label{color:#dce4ee;font-size:.88rem;font-weight:650}
+#token{
+ display:block;margin-top:8px;width:min(100%,460px);min-height:46px;padding:11px 14px;
+ background:var(--surface);color:var(--text);border:1px solid var(--border-strong);
+ border-radius:11px;font:inherit;outline:none;transition:border-color .18s,box-shadow .18s
+}
+textarea,select{
+ width:100%;background:var(--surface);color:var(--text);border:1px solid var(--border);
+ border-radius:13px;padding:14px 16px;font:inherit;line-height:1.55;outline:none;
+ transition:border-color .18s,box-shadow .18s,background .18s
+}
+textarea{min-height:156px;resize:vertical}
+#instruction{margin-top:8px;background:linear-gradient(145deg,#151d29,#111822)}
+#artifactEditor{min-height:360px;font:13px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;tab-size:2}
+input:focus,textarea:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(242,154,69,.14)}
+button{
+ appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;
+ min-height:42px;padding:10px 17px;margin:12px 8px 12px 0;border:1px solid transparent;
+ border-radius:10px;background:var(--accent);color:#20160d;font:inherit;font-size:.9rem;line-height:1.2;
+ font-weight:750;cursor:pointer;transition:transform .16s,background .16s,border-color .16s,box-shadow .16s
+}
+button:hover{background:var(--accent-strong);box-shadow:0 7px 22px rgba(242,154,69,.17);transform:translateY(-1px)}
+button:active{transform:translateY(0)}
+button:focus-visible{outline:3px solid rgba(242,154,69,.48);outline-offset:2px}
+button:disabled{opacity:.55;cursor:wait;transform:none;box-shadow:none}
+#jobs>.job,#capabilities.job,#workspace.job{
+ background:linear-gradient(155deg,rgba(25,34,49,.96),rgba(18,25,36,.98));
+ border:1px solid var(--border);border-radius:var(--radius);padding:22px 24px;
+ margin:14px 0;box-shadow:var(--shadow)
+}
+#workspace{scroll-margin-top:24px}
+#workspace[hidden]{display:none}
+#jobs>.job{position:relative}
+#jobs>.job>b{
+ display:inline-flex;align-items:center;padding:5px 9px;border-radius:999px;
+ background:rgba(242,154,69,.12);color:var(--accent-strong);
+ font-size:.72rem;letter-spacing:.09em;font-weight:800
+}
+#jobs>.job>p:first-of-type{color:#e1e7ef;font-size:.98rem;line-height:1.65;margin:13px 0}
+#jobs ul{padding-left:20px;color:#d7e0eb}
+#jobs li{padding:5px 0}
+#jobs details{
+ margin:12px 0;padding:12px 14px;border:1px solid var(--border);
+ border-radius:10px;background:rgba(7,11,17,.25)
+}
+summary{color:#e8edf4;font-weight:650;cursor:pointer}
+summary:hover{color:var(--accent-strong)}
+pre{
+ white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;overflow-x:auto;
+ color:#cbd5e1;font:12px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace
+}
+.muted{color:var(--muted);font-size:.88rem}
+#message{min-height:28px;margin:10px 0 18px;padding:8px 12px;border-left:2px solid var(--accent);background:rgba(242,154,69,.055);border-radius:0 8px 8px 0}
+#capabilities section{padding:15px 0;border-top:1px solid var(--border)}
+#capabilities section:first-of-type{margin-top:10px}
+#capabilities section p{margin:5px 0}
+#artifactSelect{width:auto;min-width:min(100%,260px);margin:8px 0 12px}
+#artifactPreview{max-height:260px;padding:15px;border:1px solid var(--border);border-radius:11px;background:#0c1119}
+#revisionHistory{padding-top:10px;border-top:1px solid var(--border)}
+a{color:var(--accent-strong)}
+::selection{background:rgba(242,154,69,.28);color:white}
+@media(max-width:640px){
+ body{padding:34px 16px 56px}
+ h1{font-size:2.25rem}
+ h2{margin-top:30px}
+ #jobs>.job,#capabilities.job,#workspace.job{padding:17px;border-radius:13px}
+ button{min-height:44px}
+ #artifactSelect{width:100%}
+ #artifactEditor{min-height:280px}
+}
+@media(prefers-reduced-motion:reduce){
+ *,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}
+}
 </style></head><body><h1>Studio Boss</h1>
 <label>Studio access token <input id="token" type="password" placeholder="Paste your Studio access token"
 style="background:#1b222d;color:white;border:1px solid #394456;border-radius:8px;padding:10px;width:min(420px,90%)"
