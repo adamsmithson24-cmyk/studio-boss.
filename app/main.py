@@ -1255,7 +1255,7 @@ textarea,select{
 textarea{min-height:156px;resize:vertical}
 #instruction{margin-top:8px;background:linear-gradient(145deg,#151d29,#111822)}
 #artifactEditor{min-height:360px;font:13px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;tab-size:2}
-input:focus,textarea:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(242,154,69,.14)}
+#token:focus,textarea:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(242,154,69,.14)}
 button{
  appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;
  min-height:42px;padding:10px 17px;margin:12px 8px 12px 0;border:1px solid transparent;
