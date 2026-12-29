@@ -1491,3 +1491,40 @@ def test_dashboard_uses_responsive_professional_visual_system(client):
         assert design_token in page
     assert "max-width:1040px" in page
     assert "font-size:clamp(" in page
+
+
+def test_zip_export_rejects_duplicate_project_paths_as_one_invalid_bundle(client, monkeypatch):
+    import io
+    import zipfile
+
+    async def fake_execution(_plan):
+        files = [
+            {"path": "index.html", "content": "<!doctype html><title>First</title>"},
+            {"path": "index.html", "content": "<!doctype html><title>Second</title>"},
+            {"path": "styles.css", "content": "body{color:black}"},
+        ]
+        return {
+            "deliverables": [],
+            "project_files": files,
+            "qa_report": main.qa_generated_project(files),
+            "failed_count": 0,
+        }
+
+    monkeypatch.setattr(main, "execute_plan", fake_execution)
+    job_id = create_job(client, "Build a landing page").json()["id"]
+    client.post(f"/jobs/{job_id}/approval", headers=HEADERS, json={"approved": True})
+    main.process_claimed_job(*main.claim_next_job())
+
+    response = client.get(f"/jobs/{job_id}/artifacts.zip", headers=HEADERS)
+    assert response.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        names = archive.namelist()
+        assert not any(name.startswith("project/") for name in names)
+        assert names.count("artifact-manifest.json") == 1
+        assert json.loads(archive.read("artifact-manifest.json")) == []
+        report = json.loads(archive.read("qa-report.json"))
+        assert report["status"] == "needs_review"
+        assert any(
+            "Duplicate artifact path" in check["detail"]
+            for check in report["checks"]
+        )

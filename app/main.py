@@ -1599,16 +1599,44 @@ def download_artifacts(job_id: str, x_studio_token: str | None = Header(default=
         if isinstance(result.get("workflow"), dict):
             archive.writestr("workflow.json", json.dumps(result["workflow"], indent=2, ensure_ascii=False))
         project_files_for_qa = result.get("project_files", [])
-        if isinstance(project_files_for_qa, list) and project_files_for_qa:
+        exported_files = []
+        if "project_files" in result:
+            # Preserve malformed entries for preflight: filtering them first can
+            # hide duplicate paths or unsupported files from the QA report.
             current_project_files = []
-            for project_file in project_files_for_qa:
-                if isinstance(project_file, dict) and isinstance(project_file.get("path"), str):
-                    current_project_files.append({
-                        "path": project_file["path"],
-                        "content": latest_revisions.get(project_file["path"], project_file.get("content", "")),
-                    })
-            current_qa_report = qa_generated_project(current_project_files)
+            if isinstance(project_files_for_qa, list):
+                for project_file in project_files_for_qa:
+                    if isinstance(project_file, dict):
+                        candidate = dict(project_file)
+                        path = candidate.get("path")
+                        if isinstance(path, str) and path in latest_revisions:
+                            candidate["content"] = latest_revisions[path]
+                        current_project_files.append(candidate)
+                    else:
+                        current_project_files.append(project_file)
+                qa_input = current_project_files
+            else:
+                qa_input = project_files_for_qa
+            current_qa_report = qa_generated_project(qa_input)
             archive.writestr("qa-report.json", json.dumps(current_qa_report, indent=2, ensure_ascii=False))
+            # Export the project as one validated bundle or not at all. This
+            # prevents duplicate ZIP members and keeps the manifest truthful.
+            structure_check = next(
+                (check for check in current_qa_report["checks"]
+                 if check["name"] == "artifact_bundle_structure"),
+                None,
+            )
+            if structure_check and structure_check["passed"]:
+                for project_file in current_project_files:
+                    path, content = project_file["path"], project_file["content"]
+                    revision = max(
+                        (item["revision"] for item in saved_revisions if item["path"] == path),
+                        default=0,
+                    )
+                    exported_files.append({
+                        "path": path, "content": content, "revision": revision,
+                    })
+                    archive.writestr(f"project/{path}", content)
         elif isinstance(result.get("qa_report"), dict):
             archive.writestr("qa-report.json", json.dumps(result["qa_report"], indent=2, ensure_ascii=False))
         checklist = ["# Handoff and acceptance checklist", ""]
@@ -1644,17 +1672,6 @@ def download_artifacts(job_id: str, x_studio_token: str | None = Header(default=
             if item.get("error"):
                 body.extend(["## Error", "", str(item["error"]), ""])
             archive.writestr(f"deliverables/{index:02d}-{name}.md", "\n".join(body))
-        exported_files = []
-        for project_file in result.get("project_files", []):
-            if isinstance(project_file, dict) and project_file.get("path") in {
-                "index.html", "styles.css", "app.js", "README.md", "project-brief.md"
-            } and isinstance(project_file.get("content"), str):
-                content = latest_revisions.get(project_file["path"], project_file["content"])
-                exported_files.append({
-                    "path": project_file["path"], "content": content,
-                    "revision": max((r["revision"] for r in saved_revisions if r["path"] == project_file["path"]), default=0),
-                })
-                archive.writestr(f"project/{project_file['path']}", content)
         archive.writestr(
             "artifact-manifest.json",
             json.dumps(artifact_manifest(exported_files), indent=2, ensure_ascii=False),
