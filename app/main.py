@@ -1259,7 +1259,7 @@ input:focus,textarea:focus,select:focus{border-color:var(--accent);box-shadow:0 
 button{
  appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;
  min-height:42px;padding:10px 17px;margin:12px 8px 12px 0;border:1px solid transparent;
- border-radius:10px;background:var(--accent);color:#20160d;font:700 .9rem/1.2 inherit;
+ border-radius:10px;background:var(--accent);color:#20160d;font:inherit;font-size:.9rem;line-height:1.2;
  font-weight:750;cursor:pointer;transition:transform .16s,background .16s,border-color .16s,box-shadow .16s
 }
 button:hover{background:var(--accent-strong);box-shadow:0 7px 22px rgba(242,154,69,.17);transform:translateY(-1px)}
