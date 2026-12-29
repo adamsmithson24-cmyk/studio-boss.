@@ -1024,7 +1024,7 @@ style="background:#1b222d;color:white;border:1px solid #394456;border-radius:8px
 <p>One brief in. A structured production plan out. Review and approve before specialist work packages are generated.</p>
 <textarea id="instruction" placeholder="Describe what you want to make, in your own words..."></textarea>
 <br><button id="askBoss" type="button">Ask the Boss</button><div id="message" class="muted" role="status" aria-live="polite"></div>
-<h2>Studio jobs</h2><div id="jobs"></div><script nonce="__CSP_NONCE__">
+<h2>Studio jobs</h2><div id="jobs"></div><section id="workspace" class="job" hidden><h2>Production workspace</h2><p id="workspaceMeta" class="muted"></p><label for="artifactSelect">Artifact</label> <select id="artifactSelect"></select><p class="muted">Preview is shown as text. Edit below and save a new version; saving does not run or publish code.</p><pre id="artifactPreview"></pre><label for="artifactEditor">Editable content</label><textarea id="artifactEditor" spellcheck="false"></textarea><button id="saveRevision" type="button">Save new revision</button><p id="revisionHistory" class="muted"></p></section><script nonce="__CSP_NONCE__">
 const tokenInput=document.getElementById('token');
 const instructionInput=document.getElementById('instruction');
 const askButton=document.getElementById('askBoss');
@@ -1071,6 +1071,51 @@ async function downloadPack(id){
   message.textContent='Production pack downloaded.';
  }catch(e){message.textContent='Download failed: '+e.message;}
 }
+let activeWorkspace=null;
+let activeArtifact=null;
+function selectedArtifact(){return activeWorkspace&&activeWorkspace.files.find(file=>file.path===activeArtifact);}
+function renderArtifact(){
+ const file=selectedArtifact();
+ if(!file)return;
+ document.getElementById('artifactPreview').textContent=file.content;
+ document.getElementById('artifactEditor').value=file.content;
+ document.getElementById('workspaceMeta').textContent='Job '+activeWorkspace.job_id.slice(0,8)+' · '+activeWorkspace.files.length+' artifact(s) · QA '+(activeWorkspace.qa_report?activeWorkspace.qa_report.status:'not applicable');
+ document.getElementById('revisionHistory').textContent='Current revision: '+file.revision+'. History: '+(file.history.length?file.history.map(item=>'v'+item.revision+' · '+item.created_at).join(' | '):'Original generated file only.');
+}
+async function openWorkspace(id){
+ try{
+  const r=await api('/jobs/'+id+'/workspace');const data=await r.json();
+  if(!r.ok)throw new Error(data.detail||'Workspace unavailable');
+  activeWorkspace=data;activeArtifact=data.files.length?data.files[0].path:null;
+  const panel=document.getElementById('workspace');panel.hidden=false;
+  const select=document.getElementById('artifactSelect');
+  select.innerHTML=data.files.map(file=>'<option value="'+esc(file.path)+'">'+esc(file.path)+'</option>').join('');
+  select.value=activeArtifact||'';
+  renderArtifact();panel.scrollIntoView({behavior:'smooth',block:'start'});
+ }catch(e){message.textContent='Workspace failed to load: '+e.message;}
+}
+document.getElementById('artifactSelect').addEventListener('change',event=>{
+ activeArtifact=event.target.value;renderArtifact();
+});
+document.getElementById('saveRevision').addEventListener('click',async()=>{
+ const file=selectedArtifact();if(!file)return;
+ const button=document.getElementById('saveRevision');button.disabled=true;
+ try{
+  const r=await api('/jobs/'+activeWorkspace.job_id+'/workspace/revisions',{
+   method:'POST',body:JSON.stringify({
+    path:file.path,content:document.getElementById('artifactEditor').value,
+    expected_revision:file.revision
+   })
+  });
+  const data=await r.json();if(!r.ok)throw new Error(data.detail||'Save failed');
+  const refreshed=await api('/jobs/'+activeWorkspace.job_id+'/workspace');
+  const workspace=await refreshed.json();if(!refreshed.ok)throw new Error(workspace.detail||'Reload failed');
+  activeWorkspace=workspace;activeArtifact=file.path;renderArtifact();
+  document.getElementById('artifactSelect').value=activeArtifact;
+  message.textContent='Saved '+file.path+' as revision '+data.revision+'. QA has been rerun on the saved project.';
+ }catch(e){message.textContent='Revision not saved: '+e.message;}
+ finally{button.disabled=false;}
+});
 async function load(){
  try{
   const r=await api('/jobs');
@@ -1079,7 +1124,7 @@ async function load(){
   jobs.innerHTML=data.map(j=>{
    const controls=j.status==='awaiting_approval'
     ? '<button type="button" data-approve="'+esc(j.id)+'">Approve work packages</button> <button type="button" data-reject="'+esc(j.id)+'">Reject</button>'
-    : (j.result ? '<button type="button" data-download="'+esc(j.id)+'">Download production pack (.zip)</button>' : '');
+    : (j.result ? '<button type="button" data-workspace="'+esc(j.id)+'">Open production workspace</button> <button type="button" data-download="'+esc(j.id)+'">Download production pack (.zip)</button>' : '');
    const offline=j.result&&j.result.execution_mode==='offline_local_templates';
    const outputSummary=offline?'<p class="muted">'+esc(j.result.execution_summary||j.result.note||'Offline output prepared.')+'</p>':'';
    const outputList=j.result&&Array.isArray(j.result.deliverables)
@@ -1097,6 +1142,7 @@ async function load(){
   jobs.querySelectorAll('[data-approve]').forEach(button=>button.addEventListener('click',()=>approve(button.dataset.approve,true)));
   jobs.querySelectorAll('[data-reject]').forEach(button=>button.addEventListener('click',()=>approve(button.dataset.reject,false)));
   jobs.querySelectorAll('[data-download]').forEach(button=>button.addEventListener('click',()=>downloadPack(button.dataset.download)));
+  jobs.querySelectorAll('[data-workspace]').forEach(button=>button.addEventListener('click',()=>openWorkspace(button.dataset.workspace)));
  }catch(e){jobs.textContent='Dashboard connection error: '+e.message;}
 }
 function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
