@@ -1208,6 +1208,14 @@ def download_artifacts(job_id: str, x_studio_token: str | None = Header(default=
     plan = safe_json(row["plan"]) or {}
     result = safe_json(row["result"]) or {}
     deliverables = result.get("deliverables", [])
+    with connect() as connection:
+        saved_revisions = connection.execute(
+            "SELECT path,revision,content FROM artifact_revisions WHERE job_id=? ORDER BY revision",
+            (job_id,),
+        ).fetchall()
+    latest_revisions = {}
+    for revision in saved_revisions:
+        latest_revisions[revision["path"]] = revision["content"]
     memory = io.BytesIO()
     with zipfile.ZipFile(memory, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.writestr("README.md", (
@@ -1260,7 +1268,10 @@ def download_artifacts(job_id: str, x_studio_token: str | None = Header(default=
             if isinstance(project_file, dict) and project_file.get("path") in {
                 "index.html", "styles.css", "app.js", "README.md", "project-brief.md"
             } and isinstance(project_file.get("content"), str):
-                archive.writestr(f"project/{project_file['path']}", project_file["content"])
+                archive.writestr(
+                    f"project/{project_file['path']}",
+                    latest_revisions.get(project_file["path"], project_file["content"]),
+                )
     memory.seek(0)
     return StreamingResponse(
         memory,
