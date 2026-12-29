@@ -1399,3 +1399,35 @@ def test_capabilities_endpoint_requires_token_and_reports_no_billing(client):
     assert isinstance(data["billing_enabled"], bool)
     assert len(data["capabilities"]) == 3
     assert "planning handoffs only" in data["unsupported_request_policy"]
+
+
+
+def test_specialist_contracts_define_distinct_responsibilities_and_aliases():
+    producer = main.specialist_contract("production")
+    builder = main.specialist_contract("Builder")
+    qa = main.specialist_contract("quality assurance")
+    unknown = main.specialist_contract("audio designer")
+
+    assert producer["id"] == "producer"
+    assert "scope" in " ".join(producer["responsibilities"]).lower()
+    assert builder["id"] == "implementation-specialist"
+    assert "implementation" in builder["purpose"].lower()
+    assert qa["id"] == "quality-and-release"
+    assert "acceptance" in " ".join(qa["responsibilities"]).lower()
+    assert unknown["id"] == "general"
+
+
+def test_offline_work_packages_include_role_contract_and_handoff_requirements():
+    plan = main.make_local_plan("Prepare a project delivery plan")
+    result = main.execute_local_plan(plan)
+    packages = {
+        item["specialist_role"]: item
+        for item in result["deliverables"]
+    }
+    assert packages["producer"]["specialist_contract"] == "producer"
+    assert packages["implementation-specialist"]["specialist_contract"] == "implementation-specialist"
+    assert packages["quality-and-release"]["specialist_contract"] == "quality-and-release"
+    for item in packages.values():
+        assert item["handoff_requirements"]
+        assert "SPECIALIST CONTRACT:" in item["work_package"]
+        assert "PURPOSE:" in item["work_package"]
