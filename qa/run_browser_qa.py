@@ -123,7 +123,9 @@ def run_studio_dashboard_in_real_chromium():
         "raw_path": b"/", "query_string": b"", "headers": [],
         "server": ("127.0.0.1", 80), "client": ("127.0.0.1", 50000),
     }
-    page_html = dashboard(Request(request)).body.decode("utf-8")
+    dashboard_request = Request(request)
+    dashboard_request.state.csp_nonce = "studio-boss-browser-qa"
+    page_html = dashboard(dashboard_request).body.decode("utf-8")
     tmp_path = Path(tempfile.mkdtemp(prefix="studio-boss-dashboard-"))
     (tmp_path / "index.html").write_text(page_html, encoding="utf-8")
     handler = functools.partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
