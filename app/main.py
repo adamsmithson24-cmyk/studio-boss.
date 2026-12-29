@@ -682,20 +682,102 @@ def qa_generated_project(files: list[dict[str, str]]) -> dict[str, Any]:
 
 
 
+SPECIALIST_ROLE_CONTRACTS: dict[str, dict[str, Any]] = {
+    "producer": {
+        "id": "producer",
+        "purpose": "Turn the approved brief into a coherent, bounded production outcome.",
+        "responsibilities": [
+            "Preserve the user's requested outcome and distinguish facts from assumptions.",
+            "Define scope, exclusions, dependencies, risks and measurable success criteria.",
+            "Keep the workflow deliverable-focused and avoid unapproved costs or commitments.",
+        ],
+        "handoff_requirements": [
+            "Scope and assumptions",
+            "Dependencies and risks",
+            "Definition of done",
+        ],
+    },
+    "implementation-specialist": {
+        "id": "implementation-specialist",
+        "purpose": "Specify or create the implementation assigned by the approved plan.",
+        "responsibilities": [
+            "Produce concrete, ordered implementation steps and identify required inputs.",
+            "Respect platform, compatibility, security and maintainability constraints.",
+            "Identify files, assets, integrations and tools required; never claim an action that did not run.",
+        ],
+        "handoff_requirements": [
+            "Implementation approach",
+            "Expected files or assets",
+            "Reproducible verification steps",
+        ],
+    },
+    "quality-and-release": {
+        "id": "quality-and-release",
+        "purpose": "Independently challenge the proposed output and define release evidence.",
+        "responsibilities": [
+            "Check every acceptance criterion against observable evidence.",
+            "Identify negative cases, regressions, security and accessibility risks.",
+            "Separate passed checks, failed checks, untested areas and human sign-off.",
+        ],
+        "handoff_requirements": [
+            "Pass/fail acceptance matrix",
+            "Risk and regression checks",
+            "Release blockers and sign-off requirements",
+        ],
+    },
+    "general": {
+        "id": "general",
+        "purpose": "Complete the assigned specialist task within its approved scope.",
+        "responsibilities": [
+            "State inputs, assumptions, dependencies and expected outputs.",
+            "Give concrete steps and testable acceptance evidence.",
+            "Report blockers and untested work honestly.",
+        ],
+        "handoff_requirements": [
+            "Work product or actionable handoff",
+            "Acceptance evidence",
+            "Open risks and blockers",
+        ],
+    },
+}
+
+
+def specialist_contract(role: str) -> dict[str, Any]:
+    normalized = re.sub(r"[^a-z0-9]+", "-", role.strip().lower()).strip("-")
+    aliases = {
+        "production": "producer",
+        "project-manager": "producer",
+        "project-management": "producer",
+        "developer": "implementation-specialist",
+        "builder": "implementation-specialist",
+        "engineering": "implementation-specialist",
+        "implementation": "implementation-specialist",
+        "qa": "quality-and-release",
+        "quality-assurance": "quality-and-release",
+        "tester": "quality-and-release",
+        "release": "quality-and-release",
+    }
+    key = aliases.get(normalized, normalized)
+    return SPECIALIST_ROLE_CONTRACTS.get(key, SPECIALIST_ROLE_CONTRACTS["general"])
+
+
 def execute_local_plan(plan: dict[str, Any]) -> dict[str, Any]:
     """Produce handoff documents locally, with no network or model usage."""
     results = []
     layers = workflow_layers(plan)
     for layer in layers:
       for item in layer:
+        contract = specialist_contract(item["role"])
         steps = [
             "Confirm the brief and resolve assumptions before implementation.",
-            "Complete the task in order and record decisions.",
+            *contract["responsibilities"],
             "Check each acceptance criterion and attach evidence.",
             "Record blockers rather than silently treating incomplete work as done.",
         ]
         document = [
             f"WORK PACKAGE: {item.get('name', 'Deliverable')}",
+            f"SPECIALIST CONTRACT: {contract['id']}",
+            f"PURPOSE: {contract['purpose']}",
             f"WORK PACKAGE ID: {item['id']}",
             f"SPECIALIST ROLE: {item['role']}",
             f"DISCIPLINE: {item.get('discipline', 'General')}",
@@ -712,6 +794,8 @@ def execute_local_plan(plan: dict[str, Any]) -> dict[str, Any]:
             "deliverable": item.get("name", "Untitled"),
             "work_package_id": item["id"],
             "specialist_role": item["role"],
+            "specialist_contract": contract["id"],
+            "handoff_requirements": contract["handoff_requirements"],
             "depends_on": item["depends_on"],
             "discipline": item.get("discipline", "general"),
             "status": "prepared",
@@ -829,12 +913,16 @@ async def execute_plan(plan: dict[str, Any]) -> dict[str, Any]:
         async with semaphore:
             role = item["role"]
             discipline = item.get("discipline", "general")
+            contract = specialist_contract(role)
             system = (
                 f"You are the {role} specialist in a supervised AI production studio. "
-                f"Your discipline is {discipline}. Produce only the work package assigned "
-                "to you. Respect prerequisite outputs supplied in the input. Include concrete "
-                "steps, expected files/assets, validation checks, assumptions and handoff notes. "
-                "Do not claim to have created files or run tools. Do not execute code."
+                f"Your specialist contract is {contract['id']}: {contract['purpose']} "
+                f"Your discipline is {discipline}. Responsibilities: "
+                f"{json.dumps(contract['responsibilities'], ensure_ascii=False)}. "
+                f"Required handoff sections: {json.dumps(contract['handoff_requirements'], ensure_ascii=False)}. "
+                "Produce only the assigned work package. Respect prerequisite outputs. "
+                "Include concrete steps, expected files/assets, validation evidence, assumptions "
+                "and handoff notes. Do not claim to have created files or run tools. Do not execute code."
             )
             brief = {
                 **item,
@@ -847,6 +935,8 @@ async def execute_plan(plan: dict[str, Any]) -> dict[str, Any]:
             return {
                 "work_package_id": item["id"],
                 "specialist_role": role,
+                "specialist_contract": contract["id"],
+                "handoff_requirements": contract["handoff_requirements"],
                 "depends_on": item["depends_on"],
                 "deliverable": item.get("name", "Untitled"),
                 "discipline": discipline,
