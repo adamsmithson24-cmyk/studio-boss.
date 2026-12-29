@@ -1276,7 +1276,18 @@ def download_artifacts(job_id: str, x_studio_token: str | None = Header(default=
         archive.writestr("specialist-results.json", json.dumps(result, indent=2, ensure_ascii=False))
         if isinstance(result.get("workflow"), dict):
             archive.writestr("workflow.json", json.dumps(result["workflow"], indent=2, ensure_ascii=False))
-        if isinstance(result.get("qa_report"), dict):
+        project_files_for_qa = result.get("project_files", [])
+        if isinstance(project_files_for_qa, list) and project_files_for_qa:
+            current_project_files = []
+            for project_file in project_files_for_qa:
+                if isinstance(project_file, dict) and isinstance(project_file.get("path"), str):
+                    current_project_files.append({
+                        "path": project_file["path"],
+                        "content": latest_revisions.get(project_file["path"], project_file.get("content", "")),
+                    })
+            current_qa_report = qa_generated_project(current_project_files)
+            archive.writestr("qa-report.json", json.dumps(current_qa_report, indent=2, ensure_ascii=False))
+        elif isinstance(result.get("qa_report"), dict):
             archive.writestr("qa-report.json", json.dumps(result["qa_report"], indent=2, ensure_ascii=False))
         checklist = ["# Handoff and acceptance checklist", ""]
         for index, item in enumerate(plan.get("deliverables", []), 1):
