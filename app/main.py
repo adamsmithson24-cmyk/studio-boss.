@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import hashlib
 import os
 import io
 import re
@@ -31,6 +32,16 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS jobs (
  id TEXT PRIMARY KEY, prompt TEXT NOT NULL, status TEXT NOT NULL,
  plan TEXT, result TEXT, error TEXT, created_at TEXT NOT NULL,
  updated_at TEXT NOT NULL, approved INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS artifact_revisions (
+ id INTEGER PRIMARY KEY AUTOINCREMENT,
+ job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+ path TEXT NOT NULL,
+ revision INTEGER NOT NULL,
+ content TEXT NOT NULL,
+ content_sha256 TEXT NOT NULL,
+ created_at TEXT NOT NULL,
+ UNIQUE(job_id, path, revision)
 );"""
 
 
@@ -159,6 +170,12 @@ class JobIn(BaseModel):
 
 class ApprovalIn(BaseModel):
     approved: bool = Field(strict=True)
+
+
+class ArtifactRevisionIn(BaseModel):
+    path: str = Field(min_length=1, max_length=120)
+    content: str = Field(max_length=1000000)
+    expected_revision: int = Field(ge=0)
 
 
 class Provider:
@@ -1250,6 +1267,97 @@ def download_artifacts(job_id: str, x_studio_token: str | None = Header(default=
         media_type="application/zip",
         headers={"Content-Disposition": f'attachment; filename="studio-boss-{job_id[:8]}.zip"'},
     )
+
+
+def workspace_files(job_id: str, row: sqlite3.Row, connection: sqlite3.Connection):
+    result = safe_json(row["result"]) or {}
+    originals = result.get("project_files", [])
+    if not isinstance(originals, list):
+        originals = []
+    files = {}
+    for item in originals:
+        if not isinstance(item, dict):
+            continue
+        path, content = item.get("path"), item.get("content")
+        if (path in {"index.html", "styles.css", "app.js", "README.md", "project-brief.md"}
+                and isinstance(content, str)):
+            files[path] = {"path": path, "content": content, "revision": 0, "history": []}
+    revisions = connection.execute(
+        "SELECT path,revision,content,content_sha256,created_at FROM artifact_revisions "
+        "WHERE job_id=? ORDER BY path,revision", (job_id,)
+    ).fetchall()
+    for revision in revisions:
+        item = files.get(revision["path"])
+        if item is None:
+            continue
+        item["history"].append({
+            "revision": revision["revision"],
+            "sha256": revision["content_sha256"],
+            "created_at": revision["created_at"],
+        })
+        if revision["revision"] > item["revision"]:
+            item["content"] = revision["content"]
+            item["revision"] = revision["revision"]
+    return [files[path] for path in sorted(files)]
+
+
+@app.get("/jobs/{job_id}/workspace")
+def get_workspace(job_id: str, x_studio_token: str | None = Header(default=None)):
+    authorize(x_studio_token)
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT id,status,result FROM jobs WHERE id=?", (job_id,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Job not found")
+        if row["status"] not in {"completed", "completed_with_errors"}:
+            raise HTTPException(409, "Workspace is available after production work finishes.")
+        files = workspace_files(job_id, row, connection)
+    project_files = [{"path": f["path"], "content": f["content"]} for f in files]
+    qa_report = qa_generated_project(project_files) if project_files else None
+    return {
+        "job_id": job_id,
+        "files": files,
+        "qa_report": qa_report,
+        "revision_policy": "Append-only revisions. Original generated files remain revision 0.",
+        "execution_policy": "Preview and edit only. Saving a revision does not execute or publish code.",
+    }
+
+
+@app.post("/jobs/{job_id}/workspace/revisions")
+def save_workspace_revision(
+    job_id: str,
+    body: ArtifactRevisionIn,
+    x_studio_token: str | None = Header(default=None),
+):
+    authorize(x_studio_token)
+    if body.path not in {"index.html", "styles.css", "app.js", "README.md", "project-brief.md"}:
+        raise HTTPException(400, "Unsupported artifact path.")
+    with connect() as connection:
+        row = connection.execute(
+            "SELECT id,status,result FROM jobs WHERE id=?", (job_id,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Job not found")
+        if row["status"] not in {"completed", "completed_with_errors"}:
+            raise HTTPException(409, "Workspace is available after production work finishes.")
+        files = workspace_files(job_id, row, connection)
+        current = next((item for item in files if item["path"] == body.path), None)
+        if current is None:
+            raise HTTPException(404, "Artifact not found")
+        if current["revision"] != body.expected_revision:
+            raise HTTPException(409, "This artifact changed since you opened it. Reload the workspace before saving.")
+        revision = current["revision"] + 1
+        digest = hashlib.sha256(body.content.encode("utf-8")).hexdigest()
+        connection.execute(
+            "INSERT INTO artifact_revisions(job_id,path,revision,content,content_sha256,created_at) "
+            "VALUES(?,?,?,?,?,?)",
+            (job_id, body.path, revision, body.content, digest, now()),
+        )
+    return {
+        "job_id": job_id, "path": body.path, "revision": revision,
+        "sha256": digest, "status": "saved",
+    }
 
 
 @app.get("/jobs/{job_id}")
