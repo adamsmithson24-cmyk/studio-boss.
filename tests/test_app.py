@@ -1024,8 +1024,9 @@ def test_artifact_pack_includes_qa_report(client, monkeypatch):
     response = client.get(f"/jobs/{job_id}/artifacts.zip", headers=HEADERS)
     with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
         report = json.loads(archive.read("qa-report.json"))
-        assert report["status"] == "passed"
+        assert report["status"] == "needs_review"
         assert report["scope"] == "static_source_checks_only"
+        assert any(not item["passed"] for item in report["checks"])
 
 
 def test_offline_outputs_distinguish_prepared_handoffs_from_generated_app():
