@@ -1354,3 +1354,48 @@ def test_zip_exports_manifest_for_latest_saved_revision(client, monkeypatch):
         assert readme["size_bytes"] == len(encoded)
         assert readme["sha256"] == hashlib.sha256(encoded).hexdigest()
         assert archive.read("project/README.md") == encoded
+
+
+
+def test_production_capability_registry_is_ordered_and_inspectable():
+    catalog = main.capability_catalog()
+    assert [item["id"] for item in catalog] == [
+        "task_tracker", "business_landing_page", "project_brief"
+    ]
+    for capability in catalog:
+        assert capability["name"]
+        assert capability["description"]
+        assert capability["trigger"]
+        assert capability["outputs"]
+        assert capability["validation"]
+        assert capability["limitations"]
+        assert "detector" not in capability
+        assert "generator" not in capability
+
+
+def test_capability_resolver_routes_explicit_briefs_and_leaves_unknowns_unsupported():
+    capability, files = main.resolve_capability("Build a task tracker for my team")
+    assert capability["id"] == "task_tracker"
+    assert {item["path"] for item in files} == {
+        "index.html", "styles.css", "app.js", "README.md"
+    }
+
+    capability, files = main.resolve_capability("Create a technical specification")
+    assert capability["id"] == "project_brief"
+    assert {item["path"] for item in files} == {"project-brief.md", "README.md"}
+
+    capability, files = main.resolve_capability("Make me a 3D action game with online co-op")
+    assert capability is None
+    assert files == []
+
+
+def test_capabilities_endpoint_requires_token_and_reports_no_billing(client):
+    denied = client.get("/capabilities")
+    assert denied.status_code == 401
+    response = client.get("/capabilities", headers=HEADERS)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["mode"] == "offline_local_templates"
+    assert data["billing_enabled"] is False
+    assert len(data["capabilities"]) == 3
+    assert "planning handoffs only" in data["unsupported_request_policy"]
