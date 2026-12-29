@@ -1292,3 +1292,6 @@ def test_workspace_revision_is_included_in_downloaded_project_pack(client, monke
     response = client.get(f"/jobs/{job_id}/artifacts.zip", headers=HEADERS)
     with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
         assert archive.read("project/README.md").decode() == "# Latest workspace version\n"
+        report = json.loads(archive.read("qa-report.json").decode())
+        assert report["status"] == "passed"
+        assert report["scope"] == "static_source_checks_only"
