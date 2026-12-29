@@ -992,7 +992,7 @@ def test_task_tracker_qa_report_passes_static_checks_and_states_limits():
     report = result["qa_report"]
     assert report["status"] == "passed"
     assert report["scope"] == "static_source_checks_only"
-    assert len(report["checks"]) == 7
+    assert len(report["checks"]) == 8
     assert all(item["passed"] for item in report["checks"])
     assert any("No real browser" in item for item in report["not_tested"])
 
@@ -1173,7 +1173,7 @@ def test_landing_page_qa_report_checks_navigation_and_placeholders():
     files = main.make_landing_page("Build a business website")
     report = main.qa_generated_project(files)
     assert report["status"] == "passed"
-    assert len(report["checks"]) == 5
+    assert len(report["checks"]) == 6
     assert any(check["name"] == "contact_placeholder_disclosed" for check in report["checks"])
 
 
