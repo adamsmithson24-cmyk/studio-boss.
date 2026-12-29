@@ -1100,6 +1100,7 @@ style="background:#1b222d;color:white;border:1px solid #394456;border-radius:8px
 <p>One brief in. A structured production plan out. Review and approve before specialist work packages are generated.</p>
 <textarea id="instruction" placeholder="Describe what you want to make, in your own words..."></textarea>
 <br><button id="askBoss" type="button">Ask the Boss</button><div id="message" class="muted" role="status" aria-live="polite"></div>
+<h2>Available production capabilities</h2><div id="capabilities" class="job"><p class="muted">Enter your access token to load the available production capabilities.</p></div>
 <h2>Studio jobs</h2><div id="jobs"></div><section id="workspace" class="job" hidden><h2>Production workspace</h2><p id="workspaceMeta" class="muted"></p><label for="artifactSelect">Artifact</label> <select id="artifactSelect"></select><p class="muted">Preview is shown as text. Edit below and save a new version; saving does not run or publish code.</p><pre id="artifactPreview"></pre><label for="artifactEditor">Editable content</label><textarea id="artifactEditor" spellcheck="false"></textarea><button id="saveRevision" type="button">Save new revision</button><p id="revisionHistory" class="muted"></p></section><script nonce="__CSP_NONCE__">
 const tokenInput=document.getElementById('token');
 const instructionInput=document.getElementById('instruction');
@@ -1194,6 +1195,31 @@ document.getElementById('saveRevision').addEventListener('click',async()=>{
 });
 async function load(){
  try{
+  const capabilityResponse=await api('/capabilities');
+  if(capabilityResponse.ok){
+   const capabilityData=await capabilityResponse.json();
+   const capabilityPanel=document.getElementById('capabilities');
+   capabilityPanel.textContent='';
+   const mode=document.createElement('p');
+   mode.className='muted';
+   mode.textContent='Mode: '+capabilityData.mode+' · External AI billing '+(capabilityData.billing_enabled?'enabled':'disabled');
+   capabilityPanel.append(mode);
+   for(const capability of capabilityData.capabilities){
+    const item=document.createElement('section');
+    const heading=document.createElement('h3');
+    heading.textContent=capability.name;
+    const description=document.createElement('p');
+    description.textContent=capability.description;
+    const outputs=document.createElement('p');
+    outputs.className='muted';
+    outputs.textContent='Outputs: '+capability.outputs.join(', ');
+    const limits=document.createElement('p');
+    limits.className='muted';
+    limits.textContent='Limitations: '+capability.limitations.join('; ');
+    item.append(heading,description,outputs,limits);
+    capabilityPanel.append(item);
+   }
+  }
   const r=await api('/jobs');
   if(!r.ok){jobs.textContent=r.status===401?'Token not recognised. Check the access token.':'Enter your access token to view jobs.';return;}
   const data=await r.json();
