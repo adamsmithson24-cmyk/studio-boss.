@@ -32,8 +32,8 @@ SCHEMA = """CREATE TABLE IF NOT EXISTS jobs (
  id TEXT PRIMARY KEY, prompt TEXT NOT NULL, status TEXT NOT NULL,
  plan TEXT, result TEXT, error TEXT, created_at TEXT NOT NULL,
  updated_at TEXT NOT NULL, approved INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS artifact_revisions (
+);"""
+REVISION_SCHEMA = """CREATE TABLE IF NOT EXISTS artifact_revisions (
  id INTEGER PRIMARY KEY AUTOINCREMENT,
  job_id TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
  path TEXT NOT NULL,
@@ -58,6 +58,7 @@ def init_db():
         # startup, not on every connection where it can contend with writers.
         c.execute("PRAGMA journal_mode=WAL")
         c.execute(SCHEMA)
+        c.execute(REVISION_SCHEMA)
 
 
 def recover_interrupted_jobs():
