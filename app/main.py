@@ -1386,6 +1386,7 @@ async function openWorkspace(id){
   if(!r.ok)throw new Error(data.detail||'Workspace unavailable');
   activeWorkspace=data;activeArtifact=data.files.length?data.files[0].path:null;
   const panel=document.getElementById('workspace');panel.hidden=false;
+  document.getElementById('workspaceMeta').textContent=data.workspace_message||'';
   const select=document.getElementById('artifactSelect');
   select.innerHTML=data.files.map(file=>'<option value="'+esc(file.path)+'">'+esc(file.path)+'</option>').join('');
   select.value=activeArtifact||'';
@@ -1750,14 +1751,47 @@ def get_workspace(job_id: str, x_studio_token: str | None = Header(default=None)
             raise HTTPException(404, "Job not found")
         if row["status"] not in {"completed", "completed_with_errors"}:
             raise HTTPException(409, "Workspace is available after production work finishes.")
-        files = workspace_files(job_id, row, connection)
+        result = safe_json(row["result"]) or {}
+    if "project_files" not in result:
+        return {
+            "job_id": job_id,
+            "files": [],
+            "manifest": [],
+            "qa_report": None,
+            "workspace_available": True,
+            "revision_policy": "Append-only revisions. Original generated files remain revision 0.",
+            "execution_policy": "Preview and edit only. Saving a revision does not execute or publish code.",
+        }
+    original_files = result.get("project_files")
+    source_qa_report = qa_generated_project(original_files)
+    structure_check = next(
+        (check for check in source_qa_report["checks"]
+         if check["name"] == "artifact_bundle_structure"),
+        None,
+    )
+    if not structure_check or not structure_check["passed"]:
+        return {
+            "job_id": job_id,
+            "files": [],
+            "manifest": [],
+            "qa_report": source_qa_report,
+            "workspace_available": False,
+            "workspace_message": (
+                "Project files were withheld because the artifact bundle structure is invalid. "
+                "Review the QA report before attempting a handoff."
+            ),
+            "revision_policy": "Append-only revisions. Original generated files remain revision 0.",
+            "execution_policy": "Preview and edit only. Saving a revision does not execute or publish code.",
+        }
+    files = workspace_files(job_id, row, connection)
     project_files = [{"path": f["path"], "content": f["content"]} for f in files]
-    qa_report = qa_generated_project(project_files) if project_files else None
+    qa_report = qa_generated_project(project_files) if project_files else source_qa_report
     return {
         "job_id": job_id,
         "files": files,
         "manifest": artifact_manifest(files),
         "qa_report": qa_report,
+        "workspace_available": True,
         "revision_policy": "Append-only revisions. Original generated files remain revision 0.",
         "execution_policy": "Preview and edit only. Saving a revision does not execute or publish code.",
     }
