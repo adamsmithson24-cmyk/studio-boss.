@@ -1322,14 +1322,21 @@ def download_artifacts(job_id: str, x_studio_token: str | None = Header(default=
             if item.get("error"):
                 body.extend(["## Error", "", str(item["error"]), ""])
             archive.writestr(f"deliverables/{index:02d}-{name}.md", "\n".join(body))
+        exported_files = []
         for project_file in result.get("project_files", []):
             if isinstance(project_file, dict) and project_file.get("path") in {
                 "index.html", "styles.css", "app.js", "README.md", "project-brief.md"
             } and isinstance(project_file.get("content"), str):
-                archive.writestr(
-                    f"project/{project_file['path']}",
-                    latest_revisions.get(project_file["path"], project_file["content"]),
-                )
+                content = latest_revisions.get(project_file["path"], project_file["content"])
+                exported_files.append({
+                    "path": project_file["path"], "content": content,
+                    "revision": max((r["revision"] for r in saved_revisions if r["path"] == project_file["path"]), default=0),
+                })
+                archive.writestr(f"project/{project_file['path']}", content)
+        archive.writestr(
+            "artifact-manifest.json",
+            json.dumps(artifact_manifest(exported_files), indent=2, ensure_ascii=False),
+        )
     memory.seek(0)
     return StreamingResponse(
         memory,
@@ -1370,6 +1377,29 @@ def workspace_files(job_id: str, row: sqlite3.Row, connection: sqlite3.Connectio
     return [files[path] for path in sorted(files)]
 
 
+def artifact_manifest(files: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Describe the exact workspace bytes without trusting client-supplied metadata."""
+    media_types = {
+        "index.html": "text/html; charset=utf-8",
+        "styles.css": "text/css; charset=utf-8",
+        "app.js": "text/javascript; charset=utf-8",
+        "README.md": "text/markdown; charset=utf-8",
+        "project-brief.md": "text/markdown; charset=utf-8",
+    }
+    manifest = []
+    for item in files:
+        path, content = item["path"], item["content"]
+        encoded = content.encode("utf-8")
+        manifest.append({
+            "path": path,
+            "media_type": media_types.get(path, "application/octet-stream"),
+            "size_bytes": len(encoded),
+            "sha256": hashlib.sha256(encoded).hexdigest(),
+            "revision": item["revision"],
+        })
+    return manifest
+
+
 @app.get("/jobs/{job_id}/workspace")
 def get_workspace(job_id: str, x_studio_token: str | None = Header(default=None)):
     authorize(x_studio_token)
@@ -1387,6 +1417,7 @@ def get_workspace(job_id: str, x_studio_token: str | None = Header(default=None)
     return {
         "job_id": job_id,
         "files": files,
+        "manifest": artifact_manifest(files),
         "qa_report": qa_report,
         "revision_policy": "Append-only revisions. Original generated files remain revision 0.",
         "execution_policy": "Preview and edit only. Saving a revision does not execute or publish code.",
@@ -1403,6 +1434,18 @@ def save_workspace_revision(
     if body.path not in {"index.html", "styles.css", "app.js", "README.md", "project-brief.md"}:
         raise HTTPException(400, "Unsupported artifact path.")
     with connect() as connection:
+        row = connection.execute(
+            "SELECT id,status,result FROM jobs WHERE id=?", (job_id,)
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, "Job not found")
+        if row["status"] not in {"completed", "completed_with_errors"}:
+            raise HTTPException(409, "Workspace is available after production work finishes.")
+        files = workspace_files(job_id, row, connection)
+        # Serialize the read/check/write sequence. The unique constraint remains
+        # the final guard, while BEGIN IMMEDIATE prevents two stale writers from
+        # both observing the same current revision.
+        connection.execute("BEGIN IMMEDIATE")
         row = connection.execute(
             "SELECT id,status,result FROM jobs WHERE id=?", (job_id,)
         ).fetchone()
