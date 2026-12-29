@@ -992,7 +992,7 @@ def test_task_tracker_qa_report_passes_static_checks_and_states_limits():
     report = result["qa_report"]
     assert report["status"] == "passed"
     assert report["scope"] == "static_source_checks_only"
-    assert len(report["checks"]) == 7
+    assert len(report["checks"]) == 8
     assert all(item["passed"] for item in report["checks"])
     assert any("No real browser" in item for item in report["not_tested"])
 
@@ -1173,7 +1173,7 @@ def test_landing_page_qa_report_checks_navigation_and_placeholders():
     files = main.make_landing_page("Build a business website")
     report = main.qa_generated_project(files)
     assert report["status"] == "passed"
-    assert len(report["checks"]) == 5
+    assert len(report["checks"]) == 6
     assert any(check["name"] == "contact_placeholder_disclosed" for check in report["checks"])
 
 
@@ -1431,3 +1431,49 @@ def test_offline_work_packages_include_role_contract_and_handoff_requirements():
         assert item["handoff_requirements"]
         assert "SPECIALIST CONTRACT:" in item["work_package"]
         assert "PURPOSE:" in item["work_package"]
+
+
+
+@pytest.mark.parametrize(
+    "files, expected_detail",
+    [
+        (
+            [
+                {"path": "index.html", "content": "<!doctype html>"},
+                {"path": "index.html", "content": "<!doctype html>"},
+            ],
+            "Duplicate artifact path",
+        ),
+        (
+            [{"path": "../outside.txt", "content": "not a project artifact"}],
+            "Unsupported artifact path",
+        ),
+        (
+            [{"path": "index.html", "content": "<!doctype html>"}, {"path": "styles.css"}],
+            "non-text content",
+        ),
+        ([], "empty or is not a file list"),
+    ],
+)
+def test_static_qa_rejects_malformed_artifact_bundles(files, expected_detail):
+    report = main.qa_generated_project(files)
+    assert report["status"] == "needs_review"
+    assert report["scope"] == "static_source_checks_only"
+    structure = next(
+        check for check in report["checks"]
+        if check["name"] == "artifact_bundle_structure"
+    )
+    assert structure["passed"] is False
+    assert expected_detail in structure["detail"]
+    assert any("Content checks were not run" in item for item in report["not_tested"])
+
+
+def test_static_qa_accepts_a_valid_generated_landing_page_bundle():
+    files = main.make_landing_page("Build a business website")
+    report = main.qa_generated_project(files)
+    assert report["status"] == "passed"
+    structure = next(
+        check for check in report["checks"]
+        if check["name"] == "artifact_bundle_structure"
+    )
+    assert structure["passed"] is True
