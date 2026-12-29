@@ -10,6 +10,7 @@ from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.main import dashboard, make_project_files, make_web_starter
+from starlette.requests import Request
 
 
 def run_generated_taskboard_in_real_chromium():
@@ -122,7 +123,7 @@ def run_studio_dashboard_in_real_chromium():
         "raw_path": b"/", "query_string": b"", "headers": [],
         "server": ("127.0.0.1", 80), "client": ("127.0.0.1", 50000),
     }
-    page_html = dashboard(__import__("starlette.requests", fromlist=["Request"]).Request(request)).body.decode("utf-8")
+    page_html = dashboard(Request(request)).body.decode("utf-8")
     tmp_path = Path(tempfile.mkdtemp(prefix="studio-boss-dashboard-"))
     (tmp_path / "index.html").write_text(page_html, encoding="utf-8")
     handler = functools.partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
