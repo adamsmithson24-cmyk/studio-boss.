@@ -1477,3 +1477,17 @@ def test_static_qa_accepts_a_valid_generated_landing_page_bundle():
         if check["name"] == "artifact_bundle_structure"
     )
     assert structure["passed"] is True
+
+
+def test_dashboard_uses_responsive_professional_visual_system(client):
+    response = client.get("/")
+    assert response.status_code == 200
+    page = response.text
+    for design_token in (
+        "--surface-raised", "--border", "--accent", "PRODUCTION WORKSPACE",
+        "radial-gradient", "focus-visible", "prefers-reduced-motion",
+        "@media(max-width:640px)",
+    ):
+        assert design_token in page
+    assert "max-width:1040px" in page
+    assert "font-size:clamp(" in page
