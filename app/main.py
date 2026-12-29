@@ -1621,7 +1621,12 @@ def download_artifacts(job_id: str, x_studio_token: str | None = Header(default=
             archive.writestr("qa-report.json", json.dumps(current_qa_report, indent=2, ensure_ascii=False))
             # Export the project as one validated bundle or not at all. This
             # prevents duplicate ZIP members and keeps the manifest truthful.
-            if current_qa_report["status"] == "passed":
+            structure_check = next(
+                (check for check in current_qa_report["checks"]
+                 if check["name"] == "artifact_bundle_structure"),
+                None,
+            )
+            if structure_check and structure_check["passed"]:
                 for project_file in current_project_files:
                     path, content = project_file["path"], project_file["content"]
                     revision = max(
