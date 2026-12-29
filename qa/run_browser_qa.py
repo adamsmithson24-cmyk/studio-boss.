@@ -183,10 +183,13 @@ def run_studio_dashboard_in_real_chromium():
             assert mobile["textareaWidth"] <= mobile["contentWidth"], mobile
 
             page.locator("#token").focus()
-            focus = page.locator("#token").evaluate(
-                "(element) => getComputedStyle(element).borderTopColor"
+            page.wait_for_function(
+                "() => getComputedStyle(document.querySelector('#token')).borderTopColor === 'rgb(242, 154, 69)'"
             )
-            assert focus == "rgb(242, 154, 69)", focus
+            focus = page.locator("#token").evaluate(
+                "(element) => ({active: document.activeElement === element, border: getComputedStyle(element).borderTopColor})"
+            )
+            assert focus == {"active": True, "border": "rgb(242, 154, 69)"}, focus
 
             page.emulate_media(reduced_motion="reduce")
             reduced_motion = page.locator("button").evaluate(
