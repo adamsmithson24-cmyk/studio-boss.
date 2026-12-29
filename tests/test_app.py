@@ -1296,3 +1296,61 @@ def test_workspace_revision_is_included_in_downloaded_project_pack(client, monke
         report = json.loads(archive.read("qa-report.json").decode())
         assert report["status"] == "passed"
         assert report["scope"] == "static_source_checks_only"
+
+
+
+def test_workspace_manifest_hashes_and_sizes_match_exact_file_content(client, monkeypatch):
+    import hashlib
+
+    job_id = completed_workspace_job(client, monkeypatch)
+    response = client.get(f"/jobs/{job_id}/workspace", headers=HEADERS)
+    assert response.status_code == 200
+    data = response.json()
+    by_path = {item["path"]: item for item in data["files"]}
+    manifest = {item["path"]: item for item in data["manifest"]}
+    assert set(manifest) == set(by_path)
+    for path, item in by_path.items():
+        encoded = item["content"].encode("utf-8")
+        assert manifest[path]["sha256"] == hashlib.sha256(encoded).hexdigest()
+        assert manifest[path]["size_bytes"] == len(encoded)
+        assert manifest[path]["revision"] == item["revision"]
+        assert manifest[path]["media_type"].startswith("text/")
+
+
+def test_workspace_revision_writes_are_serialized_and_stale_writer_gets_conflict(client, monkeypatch):
+    job_id = completed_workspace_job(client, monkeypatch)
+    body = {"path": "README.md", "content": "# Competing edit\n", "expected_revision": 0}
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(
+            lambda _i: client.post(
+                f"/jobs/{job_id}/workspace/revisions", headers=HEADERS, json=body
+            ), range(2)
+        ))
+    assert sorted(response.status_code for response in responses) == [200, 409]
+    workspace = client.get(f"/jobs/{job_id}/workspace", headers=HEADERS).json()
+    readme = next(item for item in workspace["files"] if item["path"] == "README.md")
+    assert readme["revision"] == 1
+    assert len(readme["history"]) == 1
+
+
+def test_zip_exports_manifest_for_latest_saved_revision(client, monkeypatch):
+    import io
+    import zipfile
+    import hashlib
+
+    job_id = completed_workspace_job(client, monkeypatch)
+    content = "# Exported revision Ω\n"
+    saved = client.post(
+        f"/jobs/{job_id}/workspace/revisions", headers=HEADERS,
+        json={"path": "README.md", "content": content, "expected_revision": 0},
+    )
+    assert saved.status_code == 200
+    response = client.get(f"/jobs/{job_id}/artifacts.zip", headers=HEADERS)
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        manifest = json.loads(archive.read("artifact-manifest.json"))
+        readme = next(item for item in manifest if item["path"] == "README.md")
+        encoded = content.encode("utf-8")
+        assert readme["revision"] == 1
+        assert readme["size_bytes"] == len(encoded)
+        assert readme["sha256"] == hashlib.sha256(encoded).hexdigest()
+        assert archive.read("project/README.md") == encoded
