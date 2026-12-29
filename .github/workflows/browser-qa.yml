@@ -1,4 +1,4 @@
-name: Generated app browser QA
+name: Studio Boss quality gates
 
 on:
   push:
@@ -9,9 +9,9 @@ permissions:
   contents: read
 
 jobs:
-  taskboard-chromium:
+  project-quality:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -23,7 +23,9 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt playwright==1.51.0
+      - name: Run complete unit and API regression suite
+        run: python -m pytest -q
       - name: Install Chromium
         run: python -m playwright install --with-deps chromium
-      - name: Run real-browser acceptance tests
+      - name: Run generated-project Chromium acceptance tests
         run: python qa/run_browser_qa.py
