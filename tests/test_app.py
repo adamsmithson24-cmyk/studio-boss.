@@ -1528,3 +1528,37 @@ def test_zip_export_rejects_duplicate_project_paths_as_one_invalid_bundle(client
             "Duplicate artifact path" in check["detail"]
             for check in report["checks"]
         )
+
+
+def test_workspace_withholds_malformed_duplicate_bundle_instead_of_reporting_false_pass(client, monkeypatch):
+    async def fake_execution(_plan):
+        files = [
+            {"path": "index.html", "content": "<!doctype html><title>First</title>"},
+            {"path": "index.html", "content": "<!doctype html><title>Second</title>"},
+            {"path": "styles.css", "content": "body{color:black}"},
+        ]
+        return {
+            "deliverables": [],
+            "project_files": files,
+            "qa_report": main.qa_generated_project(files),
+            "failed_count": 0,
+            "execution_mode": "offline_local_templates",
+        }
+
+    monkeypatch.setattr(main, "execute_plan", fake_execution)
+    job_id = create_job(client, "Build a landing page").json()["id"]
+    client.post(f"/jobs/{job_id}/approval", headers=HEADERS, json={"approved": True})
+    main.process_claimed_job(*main.claim_next_job())
+
+    response = client.get(f"/jobs/{job_id}/workspace", headers=HEADERS)
+    assert response.status_code == 200
+    data = response.json()
+    assert data["workspace_available"] is False
+    assert data["files"] == []
+    assert data["manifest"] == []
+    assert data["qa_report"]["status"] == "needs_review"
+    assert "structure is invalid" in data["workspace_message"]
+    assert any(
+        "Duplicate artifact path" in check["detail"]
+        for check in data["qa_report"]["checks"]
+    )
