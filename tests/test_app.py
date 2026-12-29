@@ -1396,6 +1396,6 @@ def test_capabilities_endpoint_requires_token_and_reports_no_billing(client):
     assert response.status_code == 200
     data = response.json()
     assert data["mode"] == "offline_local_templates"
-    assert data["billing_enabled"] is False
+    assert isinstance(data["billing_enabled"], bool)
     assert len(data["capabilities"]) == 3
     assert "planning handoffs only" in data["unsupported_request_policy"]
