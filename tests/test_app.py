@@ -1223,3 +1223,72 @@ def test_project_brief_is_included_in_downloadable_pack(client, monkeypatch):
     with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
         assert "project/project-brief.md" in archive.namelist()
         assert "project/README.md" in archive.namelist()
+
+
+
+def completed_workspace_job(client, monkeypatch):
+    async def fake_execution(_plan):
+        files = main.make_web_starter("Build a task tracker")
+        return {
+            "deliverables": [],
+            "project_files": files,
+            "qa_report": main.qa_generated_project(files),
+            "failed_count": 0,
+            "execution_mode": "offline_local_templates",
+        }
+    monkeypatch.setattr(main, "execute_plan", fake_execution)
+    job_id = create_job(client, "Build a task tracker").json()["id"]
+    client.post(f"/jobs/{job_id}/approval", headers=HEADERS, json={"approved": True})
+    main.process_claimed_job(*main.claim_next_job())
+    return job_id
+
+
+def test_workspace_lists_previewable_files_and_initial_qa(client, monkeypatch):
+    job_id = completed_workspace_job(client, monkeypatch)
+    response = client.get(f"/jobs/{job_id}/workspace", headers=HEADERS)
+    assert response.status_code == 200
+    data = response.json()
+    assert {item["path"] for item in data["files"]} == {"index.html", "styles.css", "app.js", "README.md"}
+    assert all(item["revision"] == 0 for item in data["files"])
+    assert data["qa_report"]["status"] == "passed"
+    assert "does not execute" in data["execution_policy"]
+
+
+def test_workspace_saves_append_only_revisions_and_rejects_stale_writes(client, monkeypatch):
+    job_id = completed_workspace_job(client, monkeypatch)
+    body = {"path": "README.md", "content": "# Revised README\n", "expected_revision": 0}
+    saved = client.post(f"/jobs/{job_id}/workspace/revisions", headers=HEADERS, json=body)
+    assert saved.status_code == 200
+    assert saved.json()["revision"] == 1
+    stale = client.post(f"/jobs/{job_id}/workspace/revisions", headers=HEADERS, json=body)
+    assert stale.status_code == 409
+    workspace = client.get(f"/jobs/{job_id}/workspace", headers=HEADERS).json()
+    readme = next(item for item in workspace["files"] if item["path"] == "README.md")
+    assert readme["content"] == "# Revised README\n"
+    assert [entry["revision"] for entry in readme["history"]] == [1]
+
+
+def test_workspace_rejects_unknown_paths_and_unauthorized_access(client, monkeypatch):
+    job_id = completed_workspace_job(client, monkeypatch)
+    denied = client.get(f"/jobs/{job_id}/workspace")
+    assert denied.status_code == 401
+    invalid = client.post(
+        f"/jobs/{job_id}/workspace/revisions", headers=HEADERS,
+        json={"path": "../outside.txt", "content": "bad", "expected_revision": 0},
+    )
+    assert invalid.status_code == 400
+
+
+def test_workspace_revision_is_included_in_downloaded_project_pack(client, monkeypatch):
+    import io
+    import zipfile
+
+    job_id = completed_workspace_job(client, monkeypatch)
+    saved = client.post(
+        f"/jobs/{job_id}/workspace/revisions", headers=HEADERS,
+        json={"path": "README.md", "content": "# Latest workspace version\n", "expected_revision": 0},
+    )
+    assert saved.status_code == 200
+    response = client.get(f"/jobs/{job_id}/artifacts.zip", headers=HEADERS)
+    with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+        assert archive.read("project/README.md").decode() == "# Latest workspace version\n"
