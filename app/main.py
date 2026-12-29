@@ -589,15 +589,51 @@ def make_project_files(instruction: str) -> tuple[list[dict[str, str]], str | No
 
 def qa_generated_project(files: list[dict[str, str]]) -> dict[str, Any]:
     """Run bounded static checks; never imply a browser/runtime test occurred."""
-    by_path = {
-        item.get("path"): item.get("content", "")
-        for item in files
-        if isinstance(item, dict) and isinstance(item.get("path"), str)
-        and isinstance(item.get("content"), str)
-    }
     checks = []
     def check(name: str, passed: bool, detail: str):
         checks.append({"name": name, "passed": bool(passed), "detail": detail})
+
+    # Validate the bundle before mapping paths to content. A dict comprehension
+    # silently overwrites duplicate paths, which can hide malformed generator output.
+    allowed_paths = {"index.html", "styles.css", "app.js", "README.md", "project-brief.md"}
+    structure_errors = []
+    by_path = {}
+    if not isinstance(files, list) or not files:
+        structure_errors.append("The artifact bundle is empty or is not a file list.")
+    else:
+        for index, item in enumerate(files, 1):
+            if not isinstance(item, dict):
+                structure_errors.append(f"File entry {index} is not an object.")
+                continue
+            path, content = item.get("path"), item.get("content")
+            if not isinstance(path, str) or not path:
+                structure_errors.append(f"File entry {index} has no valid path.")
+                continue
+            if path not in allowed_paths:
+                structure_errors.append(f"Unsupported artifact path: {path[:120]}.")
+                continue
+            if path in by_path:
+                structure_errors.append(f"Duplicate artifact path: {path}.")
+                continue
+            if not isinstance(content, str):
+                structure_errors.append(f"Artifact {path} has non-text content.")
+                continue
+            by_path[path] = content
+    if structure_errors:
+        check(
+            "artifact_bundle_structure", False,
+            "Artifact QA stopped before content checks: " + " ".join(structure_errors[:8]),
+        )
+        return {
+            "status": "needs_review",
+            "scope": "static_source_checks_only",
+            "checks": checks,
+            "not_tested": [
+                "Content checks were not run because the artifact bundle structure is invalid.",
+                "No browser, runtime, accessibility or security test was run.",
+            ],
+        }
+    check("artifact_bundle_structure", True, "Artifact paths are supported, unique and contain text.")
     if "project-brief.md" in by_path:
         brief = by_path["project-brief.md"]
         check("expected_files", set(by_path) == {"project-brief.md", "README.md"},
