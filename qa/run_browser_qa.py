@@ -192,7 +192,7 @@ def run_studio_dashboard_in_real_chromium():
             assert focus == {"active": True, "border": "rgb(242, 154, 69)"}, focus
 
             page.emulate_media(reduced_motion="reduce")
-            reduced_motion = page.locator("button").evaluate(
+            reduced_motion = page.locator("#askBoss").evaluate(
                 "(element) => getComputedStyle(element).transitionDuration"
             )
             assert reduced_motion in {"0s", "0s, 0s, 0s, 0s"}, reduced_motion
