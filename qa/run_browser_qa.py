@@ -9,7 +9,8 @@ from playwright.sync_api import sync_playwright
 from pathlib import Path
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from app.main import make_project_files, make_web_starter
+from app.main import dashboard, make_project_files, make_web_starter
+from starlette.requests import Request
 
 
 def run_generated_taskboard_in_real_chromium():
@@ -112,7 +113,99 @@ def run_generated_landing_page_in_real_chromium():
         thread.join(timeout=2)
 
 
+def run_studio_dashboard_in_real_chromium():
+    """Exercise the actual dashboard HTML/CSS at desktop and mobile sizes."""
+    import tempfile
+    from pathlib import Path
+
+    request = {
+        "type": "http", "method": "GET", "scheme": "http", "path": "/",
+        "raw_path": b"/", "query_string": b"", "headers": [],
+        "server": ("127.0.0.1", 80), "client": ("127.0.0.1", 50000),
+    }
+    dashboard_request = Request(request)
+    dashboard_request.state.csp_nonce = "studio-boss-browser-qa"
+    page_html = dashboard(dashboard_request).body.decode("utf-8")
+    tmp_path = Path(tempfile.mkdtemp(prefix="studio-boss-dashboard-"))
+    (tmp_path / "index.html").write_text(page_html, encoding="utf-8")
+    handler = functools.partial(SimpleHTTPRequestHandler, directory=str(tmp_path))
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch()
+            page = browser.new_page(viewport={"width": 1440, "height": 1000})
+            page.route("**/capabilities", lambda route: route.fulfill(
+                status=200, content_type="application/json", body=(
+                    '{"mode":"offline_local_templates","billing_enabled":false,'
+                    '"capabilities":[{"id":"task_tracker","name":"Task tracker",'
+                    '"description":"A working browser-based task tracker.",'
+                    '"outputs":["index.html","styles.css","app.js"],'
+                    '"limitations":["Local browser storage only."]}]}'
+                )
+            ))
+            page.route("**/jobs", lambda route: route.fulfill(
+                status=200, content_type="application/json", body="[]"
+            ))
+            page.goto(f"http://127.0.0.1:{server.server_port}", wait_until="networkidle")
+
+            assert page.title() == "Studio Boss"
+            assert page.get_by_role("heading", name="Studio Boss").is_visible()
+            assert page.get_by_role("button", name="Ask the Boss").is_visible()
+            assert page.locator("#token").get_attribute("type") == "password"
+
+            page.locator("#token").fill("browser-qa-token")
+            page.locator("#token").press("Tab")
+            assert page.get_by_role("heading", name="Task tracker").wait_for(state="visible") is None
+
+            design = page.evaluate("""() => ({
+                accent: getComputedStyle(document.documentElement).getPropertyValue('--accent').trim(),
+                surface: getComputedStyle(document.documentElement).getPropertyValue('--surface').trim(),
+                buttonRadius: getComputedStyle(document.querySelector('button')).borderRadius,
+                pageWidth: document.documentElement.scrollWidth,
+                viewportWidth: document.documentElement.clientWidth
+            })""")
+            assert design["accent"] == "#f29a45", design
+            assert design["surface"] == "#131923", design
+            assert design["buttonRadius"] == "10px", design
+            assert design["pageWidth"] <= design["viewportWidth"], design
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            mobile = page.evaluate("""() => ({
+                pageWidth: document.documentElement.scrollWidth,
+                viewportWidth: document.documentElement.clientWidth,
+                textareaWidth: document.querySelector('#instruction').getBoundingClientRect().width,
+                contentWidth: document.body.getBoundingClientRect().width
+            })""")
+            assert mobile["pageWidth"] <= mobile["viewportWidth"], mobile
+            assert mobile["textareaWidth"] <= mobile["contentWidth"], mobile
+
+            page.locator("#token").focus()
+            page.wait_for_function(
+                "() => getComputedStyle(document.querySelector('#token')).borderTopColor === 'rgb(242, 154, 69)'"
+            )
+            focus = page.locator("#token").evaluate(
+                "(element) => ({active: document.activeElement === element, border: getComputedStyle(element).borderTopColor})"
+            )
+            assert focus == {"active": True, "border": "rgb(242, 154, 69)"}, focus
+
+            page.emulate_media(reduced_motion="reduce")
+            reduced_motion = page.locator("#askBoss").evaluate(
+                "(element) => getComputedStyle(element).transitionDuration"
+            )
+            assert reduced_motion in {"0s", "0s, 0s, 0s, 0s"}, reduced_motion
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
 if __name__ == '__main__':
+    run_studio_dashboard_in_real_chromium()
+    print('PASS: Studio Boss dashboard desktop/mobile Chromium acceptance checks')
     run_generated_taskboard_in_real_chromium()
     print('PASS: generated Taskboard Chromium acceptance checks')
     run_generated_landing_page_in_real_chromium()

@@ -1255,7 +1255,7 @@ textarea,select{
 textarea{min-height:156px;resize:vertical}
 #instruction{margin-top:8px;background:linear-gradient(145deg,#151d29,#111822)}
 #artifactEditor{min-height:360px;font:13px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;tab-size:2}
-input:focus,textarea:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(242,154,69,.14)}
+#token:focus,textarea:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(242,154,69,.14)}
 button{
  appearance:none;display:inline-flex;align-items:center;justify-content:center;gap:8px;
  min-height:42px;padding:10px 17px;margin:12px 8px 12px 0;border:1px solid transparent;
@@ -1315,9 +1315,7 @@ a{color:var(--accent-strong)}
  *,*:before,*:after{scroll-behavior:auto!important;transition:none!important;animation:none!important}
 }
 </style></head><body><h1>Studio Boss</h1>
-<label>Studio access token <input id="token" type="password" placeholder="Paste your Studio access token"
-style="background:#1b222d;color:white;border:1px solid #394456;border-radius:8px;padding:10px;width:min(420px,90%)"
-></label>
+<label>Studio access token <input id="token" type="password" placeholder="Paste your Studio access token"></label>
 <p>One brief in. A structured production plan out. Review and approve before specialist work packages are generated.</p>
 <textarea id="instruction" placeholder="Describe what you want to make, in your own words..."></textarea>
 <br><button id="askBoss" type="button">Ask the Boss</button><div id="message" class="muted" role="status" aria-live="polite"></div>
